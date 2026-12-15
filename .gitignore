@@ -1,0 +1,8 @@
+node_modules/
+.local/
+reports/
+*.log
+*.local.json
+.env*
+__pycache__/
+*.pyc

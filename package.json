@@ -1,0 +1,27 @@
+{
+  "name": "source-guard",
+  "version": "0.1.0",
+  "description": "团队离线代码规范检查和安全告警整理",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "exports": "./src/index.mjs",
+  "bin": {
+    "source-guard": "./bin/guard.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=2 test/*.test.mjs",
+    "test:offline": "node --test test/offline.integration.mjs",
+    "watch": "node bin/guard.mjs watch",
+    "coverage": "node bin/guard.mjs coverage",
+    "check": "node bin/guard.mjs doctor",
+    "update": "node bin/guard.mjs update",
+    "demo": "node bin/guard.mjs demo"
+  },
+  "dependencies": {
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  }
+}

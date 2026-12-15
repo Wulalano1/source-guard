@@ -1,0 +1,139 @@
+# Source Guard
+
+在开发机上检查一个或多个本地源码目录，输出中文报告。适合前端、PDA、PHP 后端、运维平台及其他服务共用。当前只提供 Windows x64 版。服务器检查接口保留为关闭状态。
+
+## 从这里开始
+
+已装好引擎和规则的机器可以直接运行以下命令。`demo` 只用内置合成文件，不需要业务仓库。
+
+```powershell
+node bin/guard.mjs status
+node bin/guard.mjs doctor
+node bin/guard.mjs demo
+node bin/guard.mjs coverage
+```
+
+- `status` 展示引擎版本、公开规则包摘要、同步或切换日期、被排除的规则数、各语言的规则数和 KEV 目录版本。
+- `doctor` 离线检查引擎、规则加载、示例命中和对照样例。`demo` 走完整检查流程，并核对每条预期记录的文件、规则编号、行和列。
+- `coverage` 根据当前启用的规则生成清单。表中的规则数无法换算成漏洞数量或检出率。
+
+### 新机器安装
+
+需要 Windows x64、Node.js 22.14 或更高版本、64 位 Python 3.11 或更高版本，以及可创建临时 AppContainer 的用户环境。在本工具的独立目录运行，勿将它装到要检查的业务项目中。
+
+```powershell
+npm ci --ignore-scripts --no-audit --no-fund
+python -I -B scripts/install_engine.py --download
+node bin/guard.mjs update
+node bin/guard.mjs doctor
+```
+
+安装脚本从 PyPI 下载固定的 [Semgrep CE 1.189.0](https://pypi.org/project/semgrep/1.189.0/) Windows 包，先核验整包 SHA-256，再校验引擎及 DLL。已有对应的 Windows wheel 时，可将 `--download` 替换为本机 `.whl` 文件路径。Python 路径或工具目录变更后需重新安装引擎。更新规则不会自动升级引擎。暂不支持 Linux Runner。
+
+### 检查指定项目
+
+```powershell
+node bin/guard.mjs scan --root ..\frontend --root ..\backend
+Copy-Item -LiteralPath .\projects.example.json -Destination .\projects.local.json
+```
+
+也可以编辑 `projects.local.json`，填写本机实际目录，每个项目名称唯一。相对路径以清单所在文件夹为准。一个清单最多 100 个项目。使用清单时运行以下命令。
+
+```powershell
+node bin/guard.mjs scan --config .\projects.local.json
+```
+
+默认输出到工具目录下的 `reports/<日期>-<随机后缀>/`。可用 `--out` 指定本地父目录。不要放到自动同步或对外公开的位置。检查不会执行目标项目代码、安装项目依赖、提交改动或访问线上接口。
+
+## 结果怎么判断
+
+先看检查状态，再看每条规则涉及的文件和代码。源码命中是一条待核实的线索。置信度指代码写法与规则的匹配把握。生产环境是否受影响还取决于实际配置、部署入口、数据来源和权限边界。
+
+| 本地报告 | 用处 |
+|---|---|
+| `report.md` | 逐项目列出候选文件数、检查异常、命中位置、规则编号、处理建议和验证方式 |
+| `report.json` | 结构化结果，含项目名、相对路径和错误码，便于内部处理 |
+| `report.sarif` | SARIF 2.1.0 格式，供本地编辑器查看。每个项目单独一组，列号使用 UTF-16 |
+| `coverage.md` | 由 `coverage` 生成，列出启用规则的类别、语言分布、来源摘要和人工核对项 |
+
+默认只生成报告。`--fail-on error` 对错误级命中返回 1，`--fail-on warning` 对警告级和错误级命中返回 1。所有等级都需要复核，阈值也包含代码质量规则。已完成且未触发所选阈值时返回 0。检查不完整、没有候选文件、目录不可读、安装或参数错误均返回 2。引擎无法隔离时停止执行。
+
+### 实际验证过的例子
+
+| 场景 | 规则判断 | 边界和验证 |
+|---|---|---|
+| 阿里云 OSS | JS/TS 中确认使用 `ali-oss`，且 `putACL` 或 `putBucketACL` 明确请求公共读写 | 不从同名方法、私有权限、公开只读或动态取值推断公共写入。公共访问限制可能拒绝请求。复核对象归属、签名范围和帐号权限 |
+| 会话保护 | `express-session` 和 `cookie-session` 中明确将 `httpOnly` 或 `secure` 设为 `false` | 区分两种包的参数结构。忽略没有明确取值的调用和无法判断的覆盖。验证代理后的实际 Cookie，检查登录轮换与退出失效 |
+| 传输保护 | 使用公开规则检查 PHP cURL 对端证书验证选项 | 核对最终参数和可信 CA，在测试环境分别验证可信与不可信证书 |
+| 页面渲染 | React 直接渲染 HTML | 核对来源和上游清洗。用组件测试检查最后的 DOM |
+| 日志及存储 | 完整请求头、PHP 请求数据写入日志，移动端会话字段使用通用存储等 | 核实是否已脱敏或加密，合成标记不可出现在最终日志和普通存储中 |
+| 常见代码缺陷 | JS/TS 重复条件、相同分支、重复键、空 catch、异步回调等 | 核对调用语义和失败路径。缺陷提示单独标识，不计作已确认安全漏洞 |
+
+将“OSS”按对象存储处理。公共读写权限设置与对象名注入是不同问题。当前不自动判定任意对象名、跨租户访问、上传签名越权或劫持事件。动态构造、二次封装、跨文件调用和运行时策略仍需结合业务测试。对于会话保护，已停用一组可能把框架默认值当成缺失保护的宽泛审计规则，替换为上述显式配置检查。未显式设置 `secure` 也要复核生产环境。
+
+### 检查范围
+
+检查公开规则覆盖的查询构造、网页输出、解释器调用、文件操作、数据解析、网络请求、认证、会话、加密与日志等安全编码问题。对单个项目的覆盖取决于语言、框架和具体写法。CE 规则以单文件分析为主，不能据此证明完整业务流程安全。
+
+- 已接入 JS、TS、PHP、Kotlin、Java、Swift、Python、Go、Ruby、Rust、C#、Bash、Scala、C 和 HTML。各语言规则数差异很大。准确扩展名见 [catalog.mjs](src/catalog.mjs)，未单独解析 Vue 单文件组件、模板嵌入语言或打包后的移动应用。
+- 默认排除隐藏目录和文件、链接、依赖、构建产物、常见测试目录、指定生成文件名和疑似凭据文件名。这些文件不计入候选数。检查针对工作目录，也包含符合条件的未跟踪源码，不读 Git 历史。排除逻辑见 [source.mjs](src/source.mjs)。
+- 超过 2 MiB、不是有效 UTF-8 的候选文件、引擎漏扫或解析失败会影响结果完整性。检查异常不能按零命中处理。
+- 本版只启用 `providers.source`。`providers.server.enabled` 为 `false`，指定 `--scope server` 会被拒绝。未启用主机、端口、API、云端策略、镜像或运行时检查。
+- 业务越权、幂等、并发、数据隔离和状态迁移需要角色及数据归属明确的单元测试。报告末尾的人工核对项不计入命中。
+
+## 更新和回退
+
+```mermaid
+flowchart LR
+  A[公开规则包与 KEV 目录] --> B[下载与结构校验]
+  B --> C[隔离引擎和正反例验证]
+  C -->|通过| D[切换本地快照]
+  C -->|失败| E[保留原快照]
+  D --> F[离线源码检查]
+  G[指定的本地源码] --> F
+  F --> H[本地报告]
+```
+
+```powershell
+node bin/guard.mjs update
+node bin/guard.mjs watch --hours 12
+```
+
+`update` 立即检查一次。`watch` 启动后立即检查，之后按指定间隔重试，允许 1 到 168 个小时，默认 12 小时。按 Ctrl+C 停止。没有安装后台任务。需要无人值守时可由内部任务系统周期性执行 `update`，检查作业使用最近一次通过验证的本地快照。更新不会启动业务扫描。
+
+更新只访问 [Semgrep Registry](https://semgrep.dev/registry) 的 `default`、`security-audit`、`owasp-top-ten`、`php`、`javascript`、`typescript`、`react` 七个包和 [CISA KEV](https://github.com/cisagov/kev-data) 公开目录。不会将项目、命中或凭据传给更新源。新发布的检测规则需要上游收录并通过本地检查。团队规则随代码版本维护。KEV 只整理已公开的利用记录，不生成检测规则。
+
+快照按 SHA-256 保存，校验规则数量、关键语言、目录回退和合成样例。校验和用于检测内容变化，不等同于发布者签名。更新失败后保留原版本。已有两个不同的可用快照时，用 `node bin/guard.mjs rollback` 重新验证并切回上一版。回退前先停止 `watch`，以免被下一次同步切回。规则缓存和本地报告均不随 Git 分发。
+
+### 复用 Trivy 的结果
+
+```powershell
+node bin/guard.mjs prioritize --input .\reports\trivy.json
+```
+
+接受本地 UTF-8 Trivy JSON，或有“公告或规则”和“级别”两列的 CSV。`priorities.json` 按 CVE 去重，优先列出 KEV 收录的编号，再按严重程度排序。仅保留编号、级别、目录标记和公告日期字段。无 CVE 编号的公告不参与排名。KEV 收录不能证明当前项目已经受到攻击。
+
+## 开发与验证
+
+```js
+import { scan, exitStatus, renderMarkdown } from './src/index.mjs'
+
+const result = scan([{ name: 'example', root: '../example' }])
+const report = renderMarkdown(result)
+process.exitCode = exitStatus(result, 'never')
+```
+
+```powershell
+npm test
+npm run test:offline
+```
+
+第一组测试只使用临时数据和模拟输入。第二组用本地引擎检查三个合成项目，核对输出脱敏、中文定位、阈值和 Trivy 结果整理。新增规则需保留应命中、正常和容易混淆的样例，涉及既有规则变化时应复核 [fixture.mjs](src/fixture.mjs) 的期望结果。避免仅为了通过测试而放宽判断。
+
+Node 在本地读取所选源码，并用 TypeScript 解析 JS/TS。Python 桥接程序把当前批次复制到临时工作目录，验证 CE 文件摘要，在无网络能力的 Windows AppContainer 中运行原生引擎，结束后清理。报告保留项目名、文件相对路径及位置，不写入匹配源码、凭据值和原始诊断。请使用受信任的本地磁盘，并限制对工具目录、临时目录和报告的访问。
+
+### 复用依据
+
+- 公开规则来自 [Semgrep 规则库](https://github.com/semgrep/semgrep-rules) 对应的 Registry 包，核对了 [Express Cookie 规则](https://github.com/semgrep/semgrep-rules/blob/develop/javascript/express/security/audit/express-cookie-settings.yaml) 和 [PHP cURL 规则](https://github.com/semgrep/semgrep-rules/blob/develop/php/lang/security/curl-ssl-verifypeer-off.yaml)。本工具用于内部检查，第三方规则受 [Semgrep Rules License](https://semgrep.dev/legal/rules-license/) 约束，不将规则缓存分发或作为对外服务提供。
+- 会话配置依据 [express-session](https://github.com/expressjs/session)、[cookie-session](https://github.com/expressjs/cookie-session) 和 [OWASP 会话管理指南](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Session_Management_Cheat_Sheet.md)。
+- 对象存储依据 [ali-oss SDK](https://github.com/ali-sdk/ali-oss)、[Object ACL](https://www.alibabacloud.com/help/zh/oss/developer-reference/manage-object-acls-3) 和 [Bucket ACL](https://www.alibabacloud.com/help/zh/oss/user-guide/oss-bucket-acl)。

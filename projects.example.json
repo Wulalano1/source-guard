@@ -1,0 +1,24 @@
+{
+  "projects": [
+    {
+      "name": "backend",
+      "root": "../backend"
+    },
+    {
+      "name": "frontend",
+      "root": "../frontend"
+    },
+    {
+      "name": "pda",
+      "root": "../pda"
+    },
+    {
+      "name": "ops",
+      "root": "../ops"
+    },
+    {
+      "name": "other-service",
+      "root": "../other-service"
+    }
+  ]
+}

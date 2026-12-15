@@ -1,0 +1,144 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { inspectPolicy, hash, date, CORE_VERSION } from './engine.mjs';
+import { extensions, describe, review, supports } from './catalog.mjs';
+import { qualityRules, inspectQuality } from './quality.mjs';
+import { sdkRules } from './sdk.mjs';
+import { policies, standardAdvice } from './standards.mjs';
+
+const skipFolders=new Set(['node_modules','vendor','dist','build','target','coverage','out','pods',
+  'deriveddata','__pycache__','venv','third_party','generated','reports','fixtures','__fixtures__',
+  'test','tests','__tests__','__mocks__','e2e','androidtest','examples','__snapshots__']);
+const maxFile=2*1024*1024, maxBatch=12*1024*1024;
+const badName=/[\p{Cc}\p{Cf}:\\]|(?:^|[._-])(?:credentials?|secrets?|private[-_]?key|passwords?|tokens?)(?:[._-]|$)/iu;
+const generated=/(?:\.d\.[cm]?ts|\.(?:spec|test|generated|min|bundle)\.[^.]+|\.g\.cs)$/i;
+const extension=name=>path.extname(name).slice(1).toLowerCase();
+
+export function localPath(name) {
+  // Do not turn an accidental network or device path into a file read.
+  if(typeof name!=='string'||!name||/^(?:[\\/]{2}|[a-z][a-z0-9+.-]+:)/i.test(name)||
+    /[\u0000-\u001F]/.test(name) || (process.platform!=='win32'&&name.includes('\\')))throw Error('LOCAL_PATH_REQUIRED');
+  const full=path.resolve(name);
+  if(/^[\\/]{2}/.test(full)||full===path.parse(full).root)throw Error('LOCAL_PATH_REQUIRED');
+  return full;
+}
+
+export function readLocal(name,limit=32*1024*1024){
+  const p=localPath(name),stat=fs.lstatSync(p);
+  if(!stat.isFile()||stat.size>limit)throw Error('INVALID_LOCAL_FILE');
+  const data=fs.readFileSync(p);
+  if(data.length>limit)throw Error('INVALID_LOCAL_FILE');
+  return data;
+}
+
+export function* sourceFiles(directory, stats) {
+  const base=localPath(directory);
+  let canonical;
+  try {
+    const top=fs.lstatSync(base);
+    if(!top.isDirectory()||top.isSymbolicLink())throw Error('PROJECT_DIRECTORY_REQUIRED');
+    canonical=fs.realpathSync.native(base);
+  } catch {stats.errors.push('PROJECT_DIRECTORY_UNAVAILABLE');return;}
+  const pending=[''];
+  while(pending.length){
+    const rel=pending.pop();
+    let entries;
+    try {entries=fs.readdirSync(path.join(canonical,rel),{withFileTypes:true});}
+    catch {stats.errors.push('DIRECTORY_UNREADABLE');continue;}
+    for(const item of entries){
+      const n=item.name, sub=path.join(rel,n);
+      if(n.startsWith('.')||item.isSymbolicLink()||badName.test(n))continue;
+      if(item.isDirectory()){
+        if(!skipFolders.has(n.toLowerCase()))pending.push(sub);
+        continue;
+      }
+      if(!item.isFile()||generated.test(n))continue;
+      const ext=extension(n);
+      if(!Object.hasOwn(extensions,ext))continue;
+      stats.files++;
+      const full=path.join(canonical,sub);
+      try {
+        const real=fs.realpathSync.native(full), relative=path.relative(canonical,real);
+        if(path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep))throw Error('OUT_OF_SCOPE');
+        const buf=readLocal(full,maxFile);
+        if(buf.includes(0))throw Error('BINARY');
+        const content=new TextDecoder('utf-8',{fatal:true}).decode(buf);
+        yield {relative:sub.split(path.sep).join('/'),content,ext,lang:extensions[ext]};
+      } catch {stats.errors.push('FILE_UNREADABLE_OR_TOO_LARGE');}
+    }
+  }
+}
+
+function collect(p,file,row){
+  const collisionKey=[p.name,file.relative,row.ruleId,row.line,row.column];
+  const fingerprint=hash(JSON.stringify(collisionKey)).slice(0,32);
+  p.findings.push({...row,path:file.relative,fingerprint});
+}
+
+function checkBatch(batch,p,rules,engine){
+  const requested=new Set(batch.map(f=>f.lang));
+  const enabled=rules.filter(rule=>[...requested].some(l=>supports(rule,l)));
+  const byId=new Map(enabled.map(rule=>[rule.id,rule]));
+  const bad=new Set();
+  const covered=new Set([...requested].filter(lang=>enabled.some(rule=>supports(rule,lang))));
+  for (const [i,f] of batch.entries()){
+    if(!covered.has(f.lang)){bad.add(i);p.errors.push('NO_APPLICABLE_POLICY');}
+    if(['javascript','typescript'].includes(f.lang)){
+      const result=inspectQuality(f.content,f.relative,true);
+      for(const row of result.findings)collect(p,f,row);
+      if (result.errors.length){bad.add(i);p.errors.push(...result.errors);}
+    }
+  }
+  if(!enabled.length)return;
+  const result=engine(batch,enabled);
+  const scanned=new Set(result.scanned);
+  if(result.errors)p.errors.push('POLICY_ENGINE_PARTIAL');
+  for(const i of result.invalid)bad.add(i);
+  for(const [i,id,line,column] of result.issues) {
+    if(!Number.isSafeInteger(i)||!batch[i]||!scanned.has(i)||!byId.has(id)||
+      !supports(byId.get(id),batch[i].lang)||!Number.isSafeInteger(line)||line<1||
+      !Number.isSafeInteger(column)||column<1) {
+      bad.add(i);
+      p.errors.push('INVALID_ENGINE_RECORD');continue;
+    }
+    collect(p,batch[i],{...describe(byId.get(id)),...standardAdvice.get(id),line,column});
+  }
+  for (let i=0;i<batch.length;i++){
+    if(!scanned.has(i))p.errors.push('POLICY_NOT_CHECKED');
+    else if(!bad.has(i))p.checked++;
+  }
+}
+
+export function checkProject({name,root},snapshot,engine=inspectPolicy) {
+  if(typeof name!=='string'||!/^[\p{L}\p{N}_. -]{1,80}$/u.test(name))throw Error('PROJECT_NAME');
+  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[]};
+  const rules=policies(snapshot);
+  let batch=[],bytes=0;
+  const flush=()=>{
+    if(batch.length)checkBatch(batch,p,rules,engine);
+    batch=[];bytes=0;
+  };
+  for (const f of sourceFiles(root,p)){
+    const size=Buffer.byteLength(f.content);
+    if(batch.length>=1200 || bytes+size>maxBatch)flush();
+    batch.push(f);bytes+=size;
+  }
+  flush();
+  p.skipped=p.files-p.checked;
+  p.findings.sort((a,b)=>a.path.localeCompare(b.path)||a.line-b.line||a.column-b.column||a.ruleId.localeCompare(b.ruleId));
+  return p;
+}
+export function scanSource(projects,snapshot,engine=inspectPolicy) {
+  if(!Array.isArray(projects)||!projects.length || projects.length>100 ||
+    new Set(projects.map(p=>p.name)).size!==projects.length)throw Error('PROJECT_LIST');
+  return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard 0.1.0',
+    ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',
+      count:policies(snapshot).length+qualityRules.length+sdkRules.length},
+    projects:projects.map(p=>checkProject(p,snapshot,engine)),review};
+}
+export function exitStatus(report,gate='never') {
+  if(!['never','warning','error'].includes(gate))throw Error('BAD_GATE');
+  if(!report.projects.length||report.projects.some(p=>p.errors.length||!p.checked||p.skipped))return 2;
+  if(gate==='never')return 0;
+  return Number(report.projects.some(p=>p.findings.some(f=>f.level==='error'||(gate==='warning'&&f.level==='warning'))));
+}
