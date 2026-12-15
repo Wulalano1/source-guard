@@ -57,6 +57,49 @@ for (const [id, flagged, clean] of samples) {
   })
 }
 
+test('quality and SDK checks can be enabled independently with the same input', () => {
+  const source = [
+    'import session from "cookie-session";',
+    'session({secure: false});',
+    ...samples.map(([, flagged]) => flagged),
+  ].join('\n')
+  const file = 'example.ts'
+  const qualityIds = samples.map(([id]) => 'BUG-' + id)
+  assert.deepEqual(ids(source), qualityIds)
+  const combined = inspectQuality(source, file, true)
+  assert.deepEqual(combined.errors, [])
+  assert.deepEqual(combined.findings.map(f => f.ruleId), ['team.SESSION-SECURE', ...qualityIds])
+  assert.deepEqual(inspectQuality(source, file, true, true), combined)
+  assert.deepEqual(inspectQuality(source, file, true, false),
+    { findings: [combined.findings[0]], errors: [] })
+  assert.deepEqual(inspectQuality(source, file, false, false), { findings: [], errors: [] })
+})
+
+test('SDK-only mode keeps lexical bindings and ignores shadowed calls', () => {
+  const source = [
+    'import session from "express-session";',
+    'function inner(session) { session({cookie: {httpOnly: false}}) }',
+    'function local() { session({cookie: {httpOnly: false}}); var session = other; }',
+    'function outer() { session({cookie: {httpOnly: false}}) }',
+    'try { read() } catch {}',
+  ].join('\n')
+  for (const includeQuality of [true, false]) {
+    const result = inspectQuality(source, 'scope.ts', true, includeQuality)
+    assert.deepEqual(result.errors, [])
+    assert.deepEqual(result.findings.map(f => [f.ruleId, f.line]), [
+      ['team.SESSION-HTTPONLY', 4],
+      ...(includeQuality ? [['BUG-EMPTY-CATCH', 5]] : []),
+    ])
+  }
+})
+
+test('SDK-only mode reports parse failures even without a recognized import', () => {
+  for (const source of ['const input = ;', 'import session from "cookie-session"; session({']) {
+    assert.deepEqual(inspectQuality(source, 'broken.ts', true, false),
+      { findings: [], errors: ['QUALITY_PARSE_ERROR'] })
+  }
+})
+
 test('file formats are recognized explicitly and source snippets are never executed', () => {
   for (const ext of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'TS']) {
     assert.deepEqual(ids('throw Error("must not execute"); if (NaN == input) reject();',

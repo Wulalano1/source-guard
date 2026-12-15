@@ -7,9 +7,9 @@ export const providers=Object.freeze({
   source:Object.freeze({enabled:true,run:scanSource}),
   server:Object.freeze({enabled:false})
 });
-export function scan(projects,{scope='source'}={}){
+export function scan(projects,{scope='source',securityOnly=false}={}){
   if (!Object.hasOwn(providers,scope)||!providers[scope].enabled)throw Error('SCOPE_DISABLED');
-  return providers[scope].run(projects,active());
+  return providers[scope].run(projects,active(),undefined,{securityOnly});
 }
 export {exitStatus} from './source.mjs';
 export {renderMarkdown,renderSarif} from './report.mjs';

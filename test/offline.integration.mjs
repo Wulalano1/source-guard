@@ -48,6 +48,30 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.equal(row.line,2);
   assert.equal(row.column,'/* 中文🐈 */ '.length+1);
   assert.ok(data.projects[2].findings.some(r=>r.ruleId.startsWith('BUG-')));
+  assert.equal(data.ruleset.mode,'all');
+  const status=JSON.parse(cli('status','--security-only').stdout);
+  assert.equal(status.mode,'security-only');
+  assert.equal(status.localQualityRules,0);
+  assert.equal(status.count,status.sourceRules+status.localPolicyRules);
+  assert.ok(status.count<data.ruleset.count);
+  const filtered=join(home,'filtered');
+  const selected=cli('scan','--root',join(home,'app'),'--out',filtered,'--security-only','--fail-on','warning');
+  assert.equal(selected.status,1,selected.stderr);
+  const selectedDir=join(filtered,readdirSync(filtered)[0]);
+  const contentsOf=name=>readFileSync(join(selectedDir,name),'utf8');
+  const security=JSON.parse(contentsOf('report.json'));
+  assert.equal(security.ruleset.mode,status.mode);
+  assert.equal(security.ruleset.count,status.count);
+  assert.deepEqual(security.projects[0].findings,
+    data.projects[2].findings.filter(f=>!f.ruleId.startsWith('BUG-')));
+  assert.match(contentsOf('report.md'),/仅安全规则/);
+  const sarif=JSON.parse(contentsOf('report.sarif'));
+  assert.equal(sarif.runs[0].properties.ruleset.mode,status.mode);
+  assert.equal(sarif.runs[0].properties.ruleset.count,status.count);
+  for(const n of readdirSync(selectedDir)){
+    const text=contentsOf(n);
+    assert.ok(!text.includes('BUG-') && !text.includes(mark));
+  }
   const id=active().kev.items[0].id;
   const input=join(home,'input.csv'), triage=join(home,'results');
   writeFileSync(input,'公告或规则,级别,其他\n'+id+',HIGH,'+mark+'\n'+id+',LOW,'+mark);

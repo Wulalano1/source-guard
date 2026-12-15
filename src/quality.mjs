@@ -251,7 +251,7 @@ function unshadowed(name, node, scopes) {
   return true
 }
 
-export function inspectQuality(text, path, includeSdk = false) {
+export function inspectQuality(text, path, includeSdk = false, includeQuality = true) {
   const kind = typeof path === 'string' && kinds.get(extname(path).toLowerCase())
   if (!kind) return { findings: [], errors: ['QUALITY_UNSUPPORTED_LANGUAGE'] }
   if (typeof text !== 'string') return { findings: [], errors: ['QUALITY_PARSE_ERROR'] }
@@ -273,9 +273,7 @@ export function inspectQuality(text, path, includeSdk = false) {
       const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file))
       findings.push({ ...rule, line: line + 1, column: character + 1 })
     }
-    function visit(node) {
-      recordBindings(node, scopes, sdk)
-      if (sdk && ts.isCallExpression(node)) calls.push(node)
+    function checkQuality(node) {
       if (ts.isIfStatement(node)) {
         checkChain(node, emit)
         if (node.elseStatement) checkBranches(node, emit)
@@ -295,9 +293,14 @@ export function inspectQuality(text, path, includeSdk = false) {
         const right = nanGlobal(node.right)
         if (left || right) globals.push([[left, right], rules.nan, node.operatorToken, node])
       }
+    }
+    function visit(node) {
+      recordBindings(node, scopes, sdk)
+      if (sdk && ts.isCallExpression(node)) calls.push(node)
+      if (includeQuality) checkQuality(node)
       ts.forEachChild(node, visit)
     }
-    visit(file)
+    if (includeQuality || sdk) visit(file)
     for (const call of calls) checkSdk(call, resolve, emit)
     for (const [names, rule, target, context] of globals) {
       if (names.some(name => unshadowed(name, context, scopes))) emit(rule, target)

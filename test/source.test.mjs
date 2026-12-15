@@ -82,7 +82,8 @@ test('server provider remains inert, remote inputs and accidental root scans ref
     assert.throws(()=>localPath(input),/LOCAL_PATH/);
 });
 test('CLI rejects mixed online and offline arguments before performing any work',()=>{
-  for (const args of [['update','--root','./demo'],['watch','--hours','0'],['scan','--scope','server'],['scan','--root','https://example.invalid']]){
+  for (const args of [['update','--root','./demo'],['watch','--hours','0'],['scan','--scope','server'],
+    ['scan','--root','https://example.invalid'],['update','--security-only'],['status','--security-only=false']]){
     const r=spawnSync(process.execPath,['bin/guard.mjs',...args],{cwd:ROOT,encoding:'utf8',windowsHide:true});
     assert.equal(r.status,2);assert.ok(!r.stderr.includes('example.invalid'));
   }

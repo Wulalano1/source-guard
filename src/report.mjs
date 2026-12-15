@@ -84,6 +84,7 @@ function normalize(report) {
       version: text(ruleset?.version),
       updated: date(ruleset?.updated),
       source: source(ruleset?.source),
+      mode: ruleset?.mode === 'security-only' ? 'security-only' : 'all',
       count: count(ruleset?.count),
     },
     projects: list(report?.projects).map(raw => project(raw, ruleset?.count)),
@@ -113,7 +114,7 @@ export function renderMarkdown(report) {
   const hits = projects.reduce((n, p) => n + p.findings.length, 0);
   const lines = [
     '# 源码检查报告', '',
-    `检查日期 ${date} · 引擎 ${md(engine)} · 规则版本 ${md(ruleset.version)} · 规则数 ${ruleset.count ?? '未知'}`, '',
+    `检查日期 ${date} · 引擎 ${md(engine)} · 规则版本 ${md(ruleset.version)} · ${ruleset.mode === 'security-only' ? '仅安全规则' : '全部规则'} · 规则数 ${ruleset.count ?? '未知'}`, '',
     `公开规则来源 ${md(ruleset.source)} · 快照同步或切换日期 ${ruleset.updated}`, '',
   ];
   if (projects.length === 0) {

@@ -17,6 +17,20 @@ node bin/guard.mjs coverage
 - `doctor` 离线检查引擎、规则加载、示例命中和对照样例。`demo` 走完整检查流程，并核对每条预期记录的文件、规则编号、行和列。
 - `coverage` 根据当前启用的规则生成清单。表中的规则数无法换算成漏洞数量或检出率。
 
+### 仅检查安全规则
+
+`scan` 的 `--root` 和 `--config` 两种输入方式都支持 `--security-only`。省略该参数时照常执行全部规则。也可以先离线查看规则数量和合成样例。
+
+```powershell
+node bin/guard.mjs status --security-only
+node bin/guard.mjs coverage --security-only
+node bin/guard.mjs demo --security-only
+```
+
+仅安全模式只加载标记为 `security` 的公开规则和团队安全规范，跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查仍使用同一个语法解析器，解析失败仍会标记为检查不完整。当前快照启用 821 条公开安全规则和 7 条团队安全规范，合计 828 条。数量随规则更新变化，每个文件按语言匹配适用规则。
+
+Markdown 报告标注“仅安全规则”或“全部规则”。JSON 的 `ruleset.mode` 和 SARIF 的 `runs[].properties.ruleset.mode` 分别用 `security-only` 或 `all` 表示选择，`count` 表示启用的规则总数。库调用可传 `scan(projects, { securityOnly: true })`。规则更新和 `doctor` 自检始终使用完整的对照样例。
+
 ### 新机器安装
 
 需要 Windows x64、Node.js 22.14 或更高版本、64 位 Python 3.11 或更高版本，以及可创建临时 AppContainer 的用户环境。在本工具的独立目录运行，勿将它装到要检查的业务项目中。
@@ -56,7 +70,7 @@ node bin/guard.mjs scan --config .\projects.local.json
 | `report.sarif` | SARIF 2.1.0 格式，供本地编辑器查看。每个项目单独一组，列号使用 UTF-16 |
 | `coverage.md` | 由 `coverage` 生成，列出启用规则的类别、语言分布、来源摘要和人工核对项 |
 
-默认只生成报告。`--fail-on error` 对错误级命中返回 1，`--fail-on warning` 对警告级和错误级命中返回 1。所有等级都需要复核，阈值也包含代码质量规则。已完成且未触发所选阈值时返回 0。检查不完整、没有候选文件、目录不可读、安装或参数错误均返回 2。引擎无法隔离时停止执行。
+默认只生成报告。`--fail-on error` 对错误级命中返回 1，`--fail-on warning` 对警告级和错误级命中返回 1。阈值只适用于已启用的规则，使用 `--security-only` 时质量问题不会触发失败。已完成且未触发所选阈值时返回 0。检查不完整、没有候选文件、目录不可读、安装或参数错误均返回 2。引擎无法隔离时停止执行。
 
 ### 实际验证过的例子
 

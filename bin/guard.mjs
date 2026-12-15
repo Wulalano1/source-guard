@@ -8,8 +8,7 @@ import { scan, exitStatus, renderMarkdown, renderSarif, prioritize } from '../sr
 import { refresh, rollback, active, smoke } from '../src/updates.mjs';
 import { localPath, readLocal } from '../src/source.mjs';
 import { languages,supports } from '../src/catalog.mjs';
-import { qualityRules } from '../src/quality.mjs';
-import { standards,policies,publicRules } from '../src/standards.mjs';
+import { selectRules } from '../src/ruleset.mjs';
 import { sdkRules } from '../src/sdk.mjs';
 import { examples, verifyExamples } from '../src/fixture.mjs';
 import { coverage } from '../src/coverage.mjs';
@@ -19,11 +18,13 @@ const help=[
  '  setup --python <python.exe> --engine <CE 目录>   固定本机引擎',
  '  update                          立即更新官方规则和 KEV 目录',
  '  watch [--hours 12]              前台定期更新，停止进程即停止更新',
- '  status | doctor | rollback       查询版本、离线自检、回退上一版',
- '  coverage [--out 目录]            按语言和风险类别列出当前覆盖范围',
- '  demo [--out 目录]                只检查合成示例',
- '  scan --root <目录> [--root <目录> ...] [--out 目录]',
- '  scan --config <项目清单> [--fail-on never|error|warning]',
+ '  status [--security-only]        查询版本和启用的规则数',
+ '  doctor | rollback               离线自检、回退上一版',
+ '  coverage [--security-only] [--out 目录]  按语言和风险类别列出覆盖范围',
+ '  demo [--security-only] [--out 目录]      只检查合成示例',
+ '  scan [--security-only] --root <目录> [--root <目录> ...] [--out 目录]',
+ '  scan [--security-only] --config <项目清单> [--fail-on never|error|warning]',
+ '  --security-only  仅启用安全规则，跳过 JS/TS 质量检查。默认启用全部规则。',
  '  prioritize --input <Trivy JSON 或中文 CSV> [--out 目录]',
  '仅 update 和 watch 下载公开数据。仅支持 source 范围。'
 ].join('\n');
@@ -49,12 +50,12 @@ function message(error){
     return '检查未完成，错误码 '+code+'。请核对安装目录、网络或隔离环境。';
   return '操作未完成。请核对配置、文件格式、权限与更新源。';
 }
-function describeSnapshot(b){
-  const byLang=Object.fromEntries([...languages].map(l=>[l,policies(b).filter(r=>supports(r,l)).length+
+function describeSnapshot(b,options){
+  const {rules,mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules}=selectRules(b,options);
+  const byLang=Object.fromEntries([...languages].map(l=>[l,rules.filter(r=>supports(r,l)).length+
     (['javascript','typescript'].includes(l)?sdkRules.length:0)]));
   return {version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,
-    sourceRules:publicRules(b).length,excludedRules:b.rules.length-publicRules(b).length,
-    localPolicyRules:standards.length+sdkRules.length,localQualityRules:qualityRules.length,byLang,
+    mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules,byLang,
     kev:{version:b.kev.version,date:b.kev.date,entries:b.kev.items.length},packs:b.packs,
     ...(b.added!==undefined?{added:b.added,removed:b.removed}:{})};
 }
@@ -83,28 +84,30 @@ function projects(options){
     return {name,root:path.resolve(path.dirname(configPath),root)};
   });
 }
-function demo(out){
+function demo(out,options){
   const dir=mkdtempSync(path.join(LOCAL,'examples-'));
   try{
     for(const [n,s] of Object.entries(examples))writeFileSync(path.join(dir,n),s);
-    const result=scan([{name:'合成对照样例',root:dir}]);
+    const result=scan([{name:'合成对照样例',root:dir}],options);
     const p=result.projects[0];
     if(exitStatus(result)!==0||p.checked!==Object.keys(examples).length)throw Error('DEMO_FAILED');
-    verifyExamples(p.findings.map(f=>[f.path,f.ruleId,f.line,f.column]));
+    verifyExamples(p.findings.map(f=>[f.path,f.ruleId,f.line,f.column]),options);
     saveReport(result,out);
   } finally {rmSync(dir,{force:true,recursive:true});}
 }
 async function main(){
   const [cmd='help',...args]=process.argv.slice(2);
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
-  const allowed={setup:['python','engine'],update:[],watch:['hours'],status:[],doctor:[],rollback:[],coverage:['out'],
-    scan:['scope','root','config','out','fail-on'],demo:['out'],prioritize:['input','out']};
+  const allowed={setup:['python','engine'],update:[],watch:['hours'],status:['security-only'],doctor:[],rollback:[],
+    coverage:['out','security-only'],scan:['scope','root','config','out','fail-on','security-only'],
+    demo:['out','security-only'],prioritize:['input','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
   try{
-    const options=Object.fromEntries(allowed[cmd].map(k=>[k,{type:'string',multiple:k==='root'}]));
+    const options=Object.fromEntries(allowed[cmd].map(k=>[k,{type:k==='security-only'?'boolean':'string',multiple:k==='root'}]));
     opts=parseArgs({args,options,allowPositionals:false,strict:true}).values;
   }catch{throw Error(cmd==='update'||cmd==='watch'?'OFFLINE_ONLY':'USAGE');}
+  const ruleOptions={securityOnly:opts['security-only']??false};
   switch(cmd){
     case 'setup':
       if(!opts.python||!opts.engine)throw Error('USAGE');
@@ -122,11 +125,11 @@ async function main(){
     case 'status':case 'doctor':case 'update':case 'rollback':{
       const b=cmd==='update'?await refresh():cmd==='rollback'?await rollback():active();
       if(cmd==='doctor') smoke(b.rules);
-      console.log(JSON.stringify(describeSnapshot(b),null,2));return;
+      console.log(JSON.stringify(describeSnapshot(b,ruleOptions),null,2));return;
     }
-    case 'demo':demo(opts.out);return;
+    case 'demo':demo(opts.out,ruleOptions);return;
     case 'coverage':{
-      const body=coverage(active());
+      const body=coverage(active(),ruleOptions);
       const dest=path.join(prepareOutput(opts.out),'coverage.md');
       writeFileSync(dest,body,{flag:'wx',mode:0o600});
       console.log('覆盖清单 '+dest);return;
@@ -135,7 +138,7 @@ async function main(){
       if(opts.scope&&opts.scope!=='source')throw Error('SCOPE_DISABLED');
       const gate=opts['fail-on']??'never';
       if(!['never','warning','error'].includes(gate))throw Error('USAGE');
-      const result=scan(projects(opts));
+      const result=scan(projects(opts),ruleOptions);
       saveReport(result,opts.out);
       process.exitCode=exitStatus(result,gate);return;
     }

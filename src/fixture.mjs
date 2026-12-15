@@ -24,7 +24,8 @@ const expected=[
   ['session.js','team.SESSION-SECURE',2,43],
   ['transport.php','php.lang.security.curl-ssl-verifypeer-off.curl-ssl-verifypeer-off',1,7]
 ];
-export function verifyExamples(rows) {
+export function verifyExamples(rows,{securityOnly=false}={}) {
   const normalize=values=>JSON.stringify(values.map(row=>JSON.stringify(row)).sort());
-  if(normalize(rows)!==normalize(expected))throw Error('POLICY_CANARY_FAILED');
+  const wanted=securityOnly ? expected.filter(([,id])=>!id.startsWith('BUG-')) : expected;
+  if(normalize(rows)!==normalize(wanted))throw Error('POLICY_CANARY_FAILED');
 }

@@ -2,9 +2,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { inspectPolicy, hash, date, CORE_VERSION } from './engine.mjs';
 import { extensions, describe, review, supports } from './catalog.mjs';
-import { qualityRules, inspectQuality } from './quality.mjs';
-import { sdkRules } from './sdk.mjs';
-import { policies, standardAdvice } from './standards.mjs';
+import { inspectQuality } from './quality.mjs';
+import { standardAdvice } from './standards.mjs';
+import { selectRules } from './ruleset.mjs';
 
 const skipFolders=new Set(['node_modules','vendor','dist','build','target','coverage','out','pods',
   'deriveddata','__pycache__','venv','third_party','generated','reports','fixtures','__fixtures__',
@@ -75,7 +75,7 @@ function collect(p,file,row){
   p.findings.push({...row,path:file.relative,fingerprint});
 }
 
-function checkBatch(batch,p,rules,engine){
+function checkBatch(batch,p,{rules,quality},engine){
   const requested=new Set(batch.map(f=>f.lang));
   const enabled=rules.filter(rule=>[...requested].some(l=>supports(rule,l)));
   const byId=new Map(enabled.map(rule=>[rule.id,rule]));
@@ -84,7 +84,7 @@ function checkBatch(batch,p,rules,engine){
   for (const [i,f] of batch.entries()){
     if(!covered.has(f.lang)){bad.add(i);p.errors.push('NO_APPLICABLE_POLICY');}
     if(['javascript','typescript'].includes(f.lang)){
-      const result=inspectQuality(f.content,f.relative,true);
+      const result=inspectQuality(f.content,f.relative,true,quality.length>0);
       for(const row of result.findings)collect(p,f,row);
       if (result.errors.length){bad.add(i);p.errors.push(...result.errors);}
     }
@@ -109,13 +109,12 @@ function checkBatch(batch,p,rules,engine){
   }
 }
 
-export function checkProject({name,root},snapshot,engine=inspectPolicy) {
+export function checkProject({name,root},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
   if(typeof name!=='string'||!/^[\p{L}\p{N}_. -]{1,80}$/u.test(name))throw Error('PROJECT_NAME');
   const p={name,files:0,checked:0,skipped:0,errors:[],findings:[]};
-  const rules=policies(snapshot);
   let batch=[],bytes=0;
   const flush=()=>{
-    if(batch.length)checkBatch(batch,p,rules,engine);
+    if(batch.length)checkBatch(batch,p,selection,engine);
     batch=[];bytes=0;
   };
   for (const f of sourceFiles(root,p)){
@@ -128,13 +127,14 @@ export function checkProject({name,root},snapshot,engine=inspectPolicy) {
   p.findings.sort((a,b)=>a.path.localeCompare(b.path)||a.line-b.line||a.column-b.column||a.ruleId.localeCompare(b.ruleId));
   return p;
 }
-export function scanSource(projects,snapshot,engine=inspectPolicy) {
+export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
   if(!Array.isArray(projects)||!projects.length || projects.length>100 ||
     new Set(projects.map(p=>p.name)).size!==projects.length)throw Error('PROJECT_LIST');
+  const selection=selectRules(snapshot,options);
   return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard 0.1.0',
     ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',
-      count:policies(snapshot).length+qualityRules.length+sdkRules.length},
-    projects:projects.map(p=>checkProject(p,snapshot,engine)),review};
+      mode:selection.mode,count:selection.count},
+    projects:projects.map(p=>checkProject(p,snapshot,engine,selection)),review};
 }
 export function exitStatus(report,gate='never') {
   if(!['never','warning','error'].includes(gate))throw Error('BAD_GATE');
