@@ -1,3 +1,5 @@
+import {featureLabels,validateFeatures} from './features.mjs';
+
 // A checklist is a list of questions for the project team. It never creates
 // scanner findings, sets a severity or drives a release decision.
 export const projectTypes=Object.freeze({
@@ -55,8 +57,7 @@ export function validateProjectType(type){
   if(type!==undefined&&(typeof type!=='string'||!Object.hasOwn(projectTypes,type)))throw Error('PROJECT_TYPE');
 }
 
-// Never open a repository to produce a checklist. Ambiguous names get common
-// questions only. An explicit type always wins, including an explicit generic.
+// Type controls responsibilities. A name on its own is never evidence of use.
 function inferType(name){
   const tokens=name.toLowerCase().split(/[-_. ]+/);
   const has=(...keys)=>keys.some(k=>tokens.includes(k));
@@ -68,7 +69,33 @@ function inferType(name){
   return pc?'pc':backend?'backend':'generic';
 }
 
-export function projectChecklist({name='',type}){
+// V1 templates and saved reports keep their original scopes. V2 selects
+// questions by technology as well as responsibility.
+const topics={
+  'GEN-001':'common','GEN-002':'common','GEN-003':'common','GEN-004':'retry',
+  OSS:'oss','OSS-003':'oss tenant',URL:'network',AUTH:'auth','AUTH-004':'tenant','AUTH-005':'tenant',
+  'PC-001':'render','PC-002':'auth','PC-003':'auth',CORS:'cors',
+  'PDA-001':'storage','PDA-002':'sync','PDA-003':'webview','PDA-004':'update','PDA-005':'device',
+  'API-001':'query','API-002':'upload','API-003':'auth','API-004':'parse','API-005':'api','API-006':'transaction'
+};
+const grounds={
+  common:['确认适用','通用核对项'],code:['确认适用','代码使用'],enabled:['确认适用','项目确认'],
+  import:['可能适用','模块导入'],dependency:['可能适用','依赖声明'],lock:['可能适用','锁文件'],
+  hint:['可能适用','封装线索'],conflict:['可能适用','代码与配置冲突'],excluded:['不适用','项目已排除']
+};
+function basisFor(keys,evidence,features){
+  if(keys[0]==='common')return 'common';
+  const values=keys.map(key=>{
+    const found=evidence.get(key);
+    if(features?.[key]===false)return ['code','import'].includes(found)?'conflict':'excluded';
+    return features?.[key]===true?'enabled':found;
+  });
+  if(values.includes('excluded'))return 'excluded';
+  if(values.includes(undefined))return;
+  return values.find(v=>grounds[v][0]==='可能适用')??(values.includes('enabled')?'enabled':'code');
+}
+
+function checklistRows({name='',type},dynamic){
   validateProjectType(type);
   const selected=type??inferType(name);
   const source=type?'config':selected==='generic'?'fallback':'auto';
@@ -76,7 +103,8 @@ export function projectChecklist({name='',type}){
   const owners={pc:'前端',pda:'PDA',backend:'后端',generic:'项目开发'};
   const items=[];
   for(const [id,scope,title,verify] of catalog){
-    const roles=teams.filter(team=>scope==='all'||scope.split(' ').includes(team));
+    const roles=teams.filter(team=>scope==='all'||scope.split(' ').includes(team)||
+      (dynamic&&(id==='API-002'||(team==='generic'&&!/^PC-00[23]$/.test(id)))));
     if(!roles.length)continue;
     const owner=roles.map(team=>owners[team]).join('、');
     items.push({id,title,verify,owner,status:'待核实'});
@@ -84,11 +112,55 @@ export function projectChecklist({name='',type}){
   return {version:1,type:selected,label:projectTypes[selected],source,items};
 }
 
+function dynamicList(base,inventory,select){
+  const count=v=>Number.isSafeInteger(v)&&v>=0?v:0;
+  const sources=count(inventory.sources),oversized=count(inventory.oversized);
+  const partial=inventory.partial!==false||oversized>0;
+  const items=[],excluded=[];
+  for(const row of base.items){
+    const keys=(topics[row.id]??topics[row.id.split('-')[0]]).split(' ');
+    const saved=select(row.id,keys);
+    if(!saved)continue;
+    const {basis,status}=saved;
+    if(typeof basis!=='string'||!Object.hasOwn(grounds,basis)||(basis==='common')!==(keys[0]==='common'))continue;
+    const [applicability,why]=grounds[basis];
+    const reason=basis==='common'?why:keys.map(k=>featureLabels[k]).join('与')+' · '+why;
+    if(basis==='excluded'){
+      excluded.push({id:row.id,title:row.title,applicability,reason,basis});
+      continue;
+    }
+    items.push({...row,applicability,reason,basis,status:checklistStatuses.includes(status)?status:'待核实'});
+  }
+  items.sort((a,b)=>Number(a.applicability==='可能适用')-Number(b.applicability==='可能适用'));
+  const confirmed=items.filter(row=>row.applicability==='确认适用').length;
+  const summary='确认适用 '+confirmed+' 项，可能适用 '+(items.length-confirmed)+' 项，不适用 '+excluded.length+' 项。';
+  const notice=(!sources?'未读到可识别的源码。':('已读取 '+sources+' 个源码文件。'))+
+    (oversized?oversized+' 个文件超过读取上限。':'')+(partial?'识别不完整，请人工补核。':'')+
+    '未见依据的功能不列入待办，不能据此排除使用。';
+  return {...base,version:2,items,excluded,summary,notice,partial,sources,oversized};
+}
+
+export function projectChecklist(project,inventory){
+  const base=checklistRows(project,!!inventory);
+  if(!inventory)return base;
+  validateFeatures(project.features);
+  return dynamicList(base,inventory,(_,keys)=>({
+    basis:basisFor(keys,inventory.evidence,project.features)
+  }));
+}
+
 // Re-render only saved IDs and known statuses. Never trust free-form fields in
 // imported report JSON, and never silently add today's checks to older reports.
 export function safeChecklist(raw){
-  if(raw?.version!==1||typeof raw.type!=='string'||!Object.hasOwn(projectTypes,raw.type)||
+  if(![1,2].includes(raw?.version)||typeof raw.type!=='string'||!Object.hasOwn(projectTypes,raw.type)||
     !Array.isArray(raw.items)||!['config','auto','fallback'].includes(raw.source))return null;
+  if(raw.version===2){
+    const base=checklistRows({type:raw.type},true);
+    const states=new Map();
+    for(const item of Array.isArray(raw.excluded)?raw.excluded:[])if(item?.basis==='excluded')states.set(item.id,item);
+    for(const item of raw.items)if(item?.basis!=='excluded')states.set(item?.id,item);
+    return dynamicList({...base,source:raw.source},raw,id=>states.get(id));
+  }
   const known=projectChecklist({type:raw.type});
   const states=new Map(raw.items.map(item=>[item?.id,item?.status]));
   const items=known.items.filter(row=>states.has(row.id));

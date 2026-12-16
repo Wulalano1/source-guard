@@ -22,6 +22,46 @@ def render(projects, rows=()):
 
 
 class WordChecklistTests(unittest.TestCase):
+    def test_dynamic_scope_is_separate_from_manual_progress_and_scanner_totals(self):
+        items=[dict(id='GEN-001',title='敏感信息',verify='核对日志',owner='前端',status='待核实',
+                    applicability='确认适用',reason='通用核对项'),
+               dict(id='OSS-001',title='上传对象归属',verify='核对对象归属',owner='前端',status='验证通过',
+                    applicability='可能适用',reason='对象存储依赖声明')]
+        review=dict(version=2,label='PC 前端',source='config',items=items,
+                    summary='确认适用 1 项，可能适用 1 项，不适用 1 项。',notice='部分文件未能读取。',
+                    excluded=[dict(id='URL-001',title='排除内容',applicability='不适用',reason='已排除')])
+        entry={**project('合成项目'),'checklist':review}
+        for standalone in [True,False]:
+            with self.subTest(standalone=standalone):
+                if standalone:
+                    doc=Document(BytesIO(build(dict(checklistOnly=True,projects=[entry]))))
+                else:
+                    doc=render([entry])
+                    self.assertEqual(doc.tables[0].rows[-1].cells[-1].text,'0')
+                text='\n'.join(p.text for p in doc.paragraphs)
+                self.assertIn(review['summary'],text)
+                self.assertIn(review['notice'],text)
+                if standalone:
+                    for detail in ['未运行漏洞扫描','负责人','验证记录']:
+                        self.assertIn(detail,text)
+                else:
+                    self.assertIn('不计入扫描命中数',text)
+                rows=doc.tables[-1].rows
+                self.assertEqual(len(rows),3)
+                self.assertEqual([c.text for c in rows[0].cells],
+                                 ['风险项与编号','适用性与依据','核对内容（合成项目）','责任方','核对进度'])
+                self.assertEqual(rows[1].cells[1].text,'确认适用\n通用核对项')
+                self.assertEqual([c.text for c in rows[2].cells],
+                                 ['上传对象归属\nOSS-001','可能适用\n对象存储依赖声明','核对对象归属','前端','验证通过'])
+                self.assertNotIn('排除内容',doc.element.body.xml)
+
+    def test_dynamic_scope_notice_survives_an_empty_checklist(self):
+        review=dict(version=2,label='通用服务',source='fallback',items=[],
+                    summary='确认适用 0 项，可能适用 0 项，不适用 1 项。',notice='未读取到支持的源码。')
+        doc=render([{**project('无源码'),'checklist':review}])
+        self.assertEqual(len(doc.tables),1)
+        self.assertIn(review['notice'],[p.text for p in doc.paragraphs])
+
     def test_standalone_needs_no_scanner_metadata(self):
         items=[dict(id='URL-001',title='跳转',verify='核对目标来源',owner='开发',status='待核实')]
         projects=[dict(name=name, checklist=dict(label='通用', source='fallback', items=items))

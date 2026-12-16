@@ -91,7 +91,8 @@ def table(doc,headers,values,widths,*,nums=(),emph=(),pad=62,size=10.5,line_heig
     """Use real column widths, repeating headers and unsplit short rows."""
     if not values:
         return
-    assert sum(widths)==468
+    section=doc.sections[0]
+    assert Pt(sum(widths))<=section.page_width-section.left_margin-section.right_margin+Pt(.1)
     t=doc.add_table(rows=0,cols=len(widths))
     t.alignment=WD_TABLE_ALIGNMENT.CENTER
     t.autofit=False
@@ -129,7 +130,12 @@ def table(doc,headers,values,widths,*,nums=(),emph=(),pad=62,size=10.5,line_heig
             if n and value in ('—',0):
                 color='81909C'
             cell._tc.get_or_add_tcPr().append(element('shd',fill=fill))
-            words(p,value,10 if n==0 else size,'FFFFFF' if n==0 else color,bold)
+            if isinstance(value,tuple):
+                label,detail=value
+                words(p,label,size,INK,True)
+                words(p,'\n'+detail,9,MUTED)
+            else:
+                words(p,value,10 if n==0 else size,'FFFFFF' if n==0 else color,bold)
 
 
 def groups(items,*fields):
@@ -267,7 +273,7 @@ def sources(doc,src,*,page):
 
 def checklist(doc,project,*,page=False,standalone=False):
     review=project.get('checklist')
-    if not review or not review.get('items'):
+    if not review or (not review.get('items') and review.get('version')!=2):
         return
     items=review['items']
     title(doc,'业务风险核对清单',page=page,first=standalone)
@@ -276,6 +282,15 @@ def checklist(doc,project,*,page=False,standalone=False):
     if standalone:
         info+='      负责人 __________    验证记录 __________'
     note(doc,info).paragraph_format.keep_with_next=True
+    if review.get('version')==2:
+        scope='仅在本地识别项目功能，未运行漏洞扫描。' if standalone else '清单供人工核对，不计入扫描命中数。'
+        note(doc,review['summary']+'  '+scope).paragraph_format.keep_with_next=True
+        note(doc,review['notice']).paragraph_format.keep_with_next=bool(items)
+        data=[[(r['title'],r['id']),(r['applicability'],r['reason']),r['verify'],r['owner'],r['status']]
+              for r in items]
+        table(doc,['风险项与编号','适用性与依据','核对内容（'+project['name']+'）','责任方','核对进度'],
+          data,[81,103,210 if standalone else 164,60,60],pad=40,size=10,line_height=13)
+        return
     detail='以下 '+str(len(items))+' 项由责任方结合业务核实，'+('生成时未运行扫描。' if standalone else '不计入扫描命中数。')
     note(doc,detail).paragraph_format.keep_with_next=True
     data=[[r['id'],r['title'],r['verify'],r['owner'],r['status']] for r in items]
@@ -290,7 +305,8 @@ def build(m):
     if standalone:
         section=doc.sections[0]
         section.page_width,section.page_height=Mm(210),Mm(297)
-        section.left_margin=section.right_margin=(section.page_width-Pt(468))//2
+        width=514 if any((p.get('checklist') or {}).get('version')==2 for p in m['projects']) else 468
+        section.left_margin=section.right_margin=(section.page_width-Pt(width))//2
         section.top_margin=section.bottom_margin=Mm(18)
     by_project=None if standalone else groups(m['rows'],'project')
     for n,p in enumerate(m['projects']):

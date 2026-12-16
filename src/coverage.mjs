@@ -88,7 +88,7 @@ export function coverage(b,options,phpSummary) {
   if(quality.length)lines.push('','## JS/TS 质量规则','');
   for (const r of quality)lines.push('- '+r.ruleId+'　'+r.title);
   lines.push('','## 业务风险核对清单','',
-    '按项目类型生成，供开发人工核实。使用 `checklist --config projects.local.json` 可单独生成，不读取项目源码，不计入上面的规则数量。');
+    '根据本地源码、依赖和项目配置生成，供开发人员核实。使用 `checklist --config projects.local.json` 可单独识别技术与功能，不运行漏洞扫描，不计入规则数量。');
   lines.push('','[CISA KEV](https://github.com/cisagov/kev-data) 版本 '+b.kev.version+'，共 '+b.kev.items.length+' 个漏洞编号，仅用于对已有 Trivy 报告排序。新的公告不会自动生成源码检查规则。','',
     '服务器接口未启用。当前范围不包含主机、端口、线上 API、镜像、安装包、真实帐号测试或运行时行为。');
   return lines.join('\n')+'\n';

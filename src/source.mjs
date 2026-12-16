@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { inspectPolicy, hash, date, CORE_VERSION } from './engine.mjs';
 import { extensions, describe, supports } from './catalog.mjs';
 import {projectChecklist,validateProjectType} from './checklist.mjs';
+import {featureInventory,featureExtensions,featureManifests,validateFeatures} from './features.mjs';
 import { inspectQuality } from './quality.mjs';
 import { standardAdvice } from './standards.mjs';
 import { selectRules } from './ruleset.mjs';
@@ -82,7 +83,7 @@ function phpMetadata(){
   };
 }
 
-export function* sourceFiles(directory, stats, observe) {
+export function* sourceFiles(directory, stats, observe, inventory) {
   const base=localPath(directory);
   let canonical;
   try {
@@ -109,18 +110,29 @@ export function* sourceFiles(directory, stats, observe) {
       if(!item.isFile()||generated.test(n)){exclude(stats,item.isFile()?'generated':'special',item);continue;}
       const ext=extension(n);
       if(n==='composer.lock'||extensions[ext]==='php')observe?.(canonical,rel,n,extensions[ext]);
-      if(!Object.hasOwn(extensions,ext)){exclude(stats,'unsupported',item,ext);continue;}
-      stats.files++;
-      candidate(stats,ext);
+      const source=Object.hasOwn(extensions,ext);
+      if(!source){
+        exclude(stats,'unsupported',item,ext);
+        if(!inventory||!(featureManifests.has(n)||featureExtensions.has(ext)))continue;
+      }else{
+        stats.files++;
+        candidate(stats,ext);
+      }
       const full=path.join(canonical,sub);
       try {
         const real=fs.realpathSync.native(full), relative=path.relative(canonical,real);
         if(path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep))throw Error('OUT_OF_SCOPE');
-        const buf=readLocal(full,maxFile);
-        if(buf.includes(0)){stats.errors.push('FILE_BINARY');continue;}
+        const buf=readLocal(full,featureManifests.has(n)?8*1024*1024:maxFile);
+        if(buf.includes(0)){if(source)stats.errors.push('FILE_BINARY');inventory?.skip();continue;}
         const content=new TextDecoder('utf-8',{fatal:true}).decode(buf);
-        yield {relative:sub.split(path.sep).join('/'),content,ext,lang:extensions[ext]};
+        const file={relative:sub.split(path.sep).join('/'),content,ext,lang:extensions[ext]};
+        if(inventory){
+          try{inventory.observe(file);}catch{inventory.skip();}
+        }
+        if(source)yield file;
       } catch (err) {
+        inventory?.skip(err?.message==='INVALID_LOCAL_FILE');
+        if(!source)continue;
         stats.errors.push(err?.message==='INVALID_LOCAL_FILE'?'FILE_TOO_LARGE':
           err?.code==='ERR_ENCODING_INVALID_ENCODED_DATA'?'FILE_ENCODING':'FILE_UNREADABLE_OR_TOO_LARGE');
       }
@@ -181,24 +193,38 @@ export function validateProjectList(projects) {
   if(!Array.isArray(projects)||!projects.length||projects.length>100)throw Error('PROJECT_LIST');
   const names=new Set(projects.map(p=>projectName(p?.name)));
   if(names.size!==projects.length)throw Error('PROJECT_LIST');
-  for(const p of projects)validateProjectType(p.type);
+  for(const p of projects){
+    validateProjectType(p.type);
+    validateFeatures(p.features);
+  }
 }
-export function checkProject({name,root,type},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
+// The CLI validates all roots on local volumes before the first file read.
+// No policy engine, application, dependency resolver or build script runs here.
+export function localChecklist(project){
+  const stats={files:0,errors:[]},inventory=featureInventory();
+  for(const _ of sourceFiles(project.root,stats,undefined,inventory)){/* stream only */}
+  if(stats.errors.includes('PROJECT_DIRECTORY_UNAVAILABLE'))throw Error('TRIVY_INPUT');
+  if(stats.errors.length)inventory.skip();
+  return projectChecklist(project,inventory.result());
+}
+
+export function checkProject({name,root,type,features},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
   name=projectName(name);
-  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[],revision:readRevision(root),coverage:newMetrics(),
-    checklist:projectChecklist({name,type})};
+  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[],revision:readRevision(root),coverage:newMetrics()};
   let batch=[],bytes=0;
   const flush=()=>{
     if(batch.length)checkBatch(batch,p,selection,engine);
     batch=[];bytes=0;
   };
-  const metadata=phpMetadata();
-  for (const f of sourceFiles(root,p,metadata.observe)){
+  const metadata=phpMetadata(),inventory=featureInventory();
+  for (const f of sourceFiles(root,p,metadata.observe,inventory)){
     const size=Buffer.byteLength(f.content);
     if(batch.length>=1200 || bytes+size>maxBatch)flush();
     batch.push(f);bytes+=size;
   }
   flush();
+  if(p.errors.some(code=>code==='DIRECTORY_UNREADABLE'||code==='PROJECT_DIRECTORY_UNAVAILABLE'))inventory.skip();
+  p.checklist=projectChecklist({name,type,features},inventory.result());
   p.skipped=p.files-p.checked;
   finishMetrics(p,selection);
   if(p.coverage.languages.some(row=>row.language==='php'))

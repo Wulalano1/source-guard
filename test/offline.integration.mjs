@@ -119,8 +119,8 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
     data.projects[2].findings.filter(f=>!f.ruleId.startsWith('BUG-')));
   assert.match(contentsOf('report.md'),/仅安全规则/);
   assert.deepEqual(security.projects[0].checklist,data.projects[2].checklist);
-  assert.match(contentsOf('report.md'),/业务风险核对清单[\s\S]+OSS-001[\s\S]+URL-005[\s\S]+PDA-001/);
-  assert.doesNotMatch(contentsOf('report.md'),/PC-001|API-001/);
+  assert.match(contentsOf('report.md'),/业务风险核对清单[\s\S]+OSS-001[\s\S]+确认适用/);
+  assert.doesNotMatch(contentsOf('report.md'),/PC-001|API-001|URL-005|PDA-001/);
   assert.ok(!contentsOf('report.md').includes('storage.invalid'));
   const sarif=JSON.parse(contentsOf('report.sarif'));
   const fromSarif=join(home,'summary');

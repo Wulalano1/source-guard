@@ -35,7 +35,8 @@ test('offline HTML uses separate scales and repeatable print headers, with full 
 test('only escaped display fields enter markup, with no data in the static code or style',()=>{
   const input=sample(),attack='</script><img src=x onerror=bad()>';
   Object.assign(input.projects[0],{name:attack,complete:false,issues:[attack],stale:true});
-  input.projects[0].checklist={label:attack,items:[{id:attack,title:attack,verify:attack,owner:attack,status:attack,extra:'PRIVATE_MARKER'}]};
+  input.projects[0].checklist={version:2,label:attack,summary:attack,notice:attack,items:[
+    {id:attack,title:attack,verify:attack,owner:attack,status:attack,applicability:attack,reason:attack,extra:'PRIVATE_MARKER'}]};
   const row=input.rows[1];
   Object.assign(row,{title:attack,project:attack,rule:attack,fix:attack,verify:attack,location:'C:\\PRIVATE_MARKER\\a.ts',
     raw:'PRIVATE_MARKER',secret:'PRIVATE_MARKER',match:'PRIVATE_MARKER',snippet:'PRIVATE_MARKER'});
@@ -68,6 +69,28 @@ test('manual checklists are visible without findings and never counted as scan r
   assert.match(empty,/href="#checklists"/);
   assert.match(empty,/核对当前角色可见内容/);
   assert.doesNotMatch(empty,/class="entry"/);
+});
+
+test('feature applicability stays separate from manual progress and from scanner counts',()=>{
+  const model=sample();
+  model.projects[0].checklist={...checklist,version:1};
+  const dynamic=model.projects[1].checklist={...checklist,version:2,
+    summary:'确认适用 1 项，可能适用 1 项，不适用 1 项。',notice:'部分文件未能读取。',
+    items:[{...checklist.items[0],applicability:'确认适用',reason:'页面渲染 · 组件引用'},
+      {...checklist.items[0],id:'PC-002',applicability:'可能适用',reason:'浏览器会话 · 依赖声明',status:'已修复'}],
+    excluded:[{id:'OSS-001',title:'已排除的对象存储',applicability:'不适用'}]};
+  const html=renderReviewHtml(model);
+  assert.match(html,/全部记录 <b>4<\/b>/);
+  const [legacy,current]=html.split('<section id="checklists"')[1].split('<table data-project=').slice(1);
+  assert.match(legacy,/>状态<\/th>/);
+  assert.doesNotMatch(legacy,/适用性与依据|人工进度/);
+  for(const text of [dynamic.summary,dynamic.notice,'适用性与依据','人工进度','待核实','已修复',
+    ...dynamic.items.flatMap(row=>[row.applicability,row.reason])])assert.ok(current.includes(text),text);
+  assert.doesNotMatch(current,/OSS-001|已排除的对象存储|data-rank=|class="entry"/);
+  dynamic.items=[];
+  dynamic.summary='确认适用 0 项，可能适用 0 项，不适用 1 项。';
+  const empty=renderReviewHtml(model);
+  assert.ok(empty.includes(dynamic.summary)&&empty.includes(dynamic.notice));
 });
 
 // Minimal in-memory DOM for verifying the exact embedded script without a web server.

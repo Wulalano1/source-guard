@@ -6,7 +6,7 @@ import { watchUpdates, watchStatus, stopWatch, DEFAULT_HOURS } from '../src/upda
 import { ROOT, LOCAL, date, CORE_VERSION, installEngine } from '../src/engine.mjs';
 import { scan, exitStatus, renderMarkdown, renderSarif, prioritize } from '../src/index.mjs';
 import { refresh, rollback, active, smoke } from '../src/updates.mjs';
-import { localPath, readLocal, readComposerLock, validateProjectList } from '../src/source.mjs';
+import { localPath, readLocal, readComposerLock, validateProjectList, localChecklist } from '../src/source.mjs';
 import { languages,supports } from '../src/catalog.mjs';
 import { selectRules } from '../src/ruleset.mjs';
 import { sdkRules } from '../src/sdk.mjs';
@@ -38,8 +38,9 @@ const help=[
  '  scan [--security-only] --root <目录> [--root <目录> ...] [--type 类型] [--out 目录]',
  '  scan [--security-only] --config <项目清单> [--fail-on never|error|warning]',
  '  --security-only  仅启用安全规则，跳过 JS/TS 质量检查。默认启用全部规则。',
- '  checklist --config <项目清单> [--out 目录]  仅生成业务风险核对清单，不读取业务代码',
- '  checklist --type pc|pda|backend|fullstack|generic [--out 目录]  按类型生成清单',
+ '  checklist --config <项目清单> [--out 目录]  本地读取源码和依赖清单识别功能，不运行漏洞扫描',
+ '  checklist --root <目录> [--type 类型] [--out 目录]  仅生成当前项目的动态核对清单',
+ '  checklist --type pc|pda|backend|fullstack|generic [--out 目录]  只生成静态模板，不读取项目',
  '  prioritize --input <Trivy JSON 或中文 CSV> [--out 目录]',
  '  review --input <report.json> [--out 目录]  从本地报告生成 Word 审查表和离线网页',
  '  summarize --input <本地报告> [--out 目录]  只汇总 Psalm、PHPCS JSON 或 SARIF 2.1.0',
@@ -70,6 +71,7 @@ const errors={
  INVALID_COMPOSER_LOCK:'需要本地 composer.lock 文件，须包含有效的生产依赖列表且不超过 8 MiB。',
  INVALID_REVIEW:'请指定 Source Guard 生成的本地 JSON 报告。',
  PROJECT_TYPE:'项目类型需填写 pc、pda、backend、fullstack 或 generic。留空时请省略 type 字段。',
+ PROJECT_FEATURES:'features 仅支持已定义的功能名和布尔值，请参考 README 中的项目配置。',
  USAGE:'命令或参数无效，请执行 help。',
  DEMO_FAILED:'示例检查未通过，未确认当前引擎可用。'
 };
@@ -99,11 +101,13 @@ function prepareOutput(out){
   return mkdtempSync(path.join(dir,date()+'-'));
 }
 function checklist(opts){
-  if((opts.type!==undefined)===(opts.config!==undefined))throw Error('USAGE');
-  const entries=opts.config!==undefined?projects(opts):[{name:'项目类型模板',type:opts.type}];
+  const template=opts.config===undefined&&!opts.root;
+  if(template&&opts.type===undefined)throw Error('USAGE');
+  const entries=template?[{name:'项目类型模板',type:opts.type}]:projects(opts);
   validateProjectList(entries);
-  const lists=entries.map(p=>({name:p.name.trim(),checklist:projectChecklist(p)}));
   requireLocal([opts.out??path.join(ROOT,'reports')],'out');
+  if(!template)requireLocal(entries.map(p=>p.root));
+  const lists=entries.map(p=>({name:p.name.trim(),checklist:template?projectChecklist(p):localChecklist(p)}));
   const dir=prepareOutput(opts.out);
   const save=(file,data)=>writeFileSync(path.join(dir,file),data,{flag:'wx',mode:0o600});
   save('checklist.md',renderChecklists(lists,true));
@@ -111,8 +115,9 @@ function checklist(opts){
   const word=renderReviewWord({checklistOnly:true,projects:lists});
   if(word)save('checklist.docx',word);
   else console.warn('未生成 Word 文件，仍可使用 Markdown 和 JSON 清单。');
-  for(const {name,checklist:c} of lists)console.log(name+'　'+c.label+'　待核实 '+c.items.length+' 项');
-  console.log('仅生成清单，未运行扫描。目录 '+dir);
+  for(const {name,checklist:c} of lists)console.log(name+'　'+c.label+'　'+(c.summary??('静态模板 '+c.items.length+' 项'))+
+    (c.partial||c.sources===0?' 识别范围有限，请查看清单说明。':''));
+  console.log('仅生成清单，未运行漏洞扫描。目录 '+dir);
 }
 function saveReviews(dir,result){
   const {html,docx}=writeReviews(dir,result);
@@ -153,9 +158,9 @@ function projects(options){
   requireLocal([configPath],'config');
   const data=JSON.parse(readLocal(configPath,128*1024).toString('utf8').replace(/^\uFEFF/,''));
   if(!Array.isArray(data.projects)||Object.keys(data).some(k=>k!=='projects'))throw Error('PROJECT_LIST');
-  return data.projects.map(({name,root,type})=>{
+  return data.projects.map(({name,root,type,features})=>{
     localPath(root);
-    return {name,root:path.resolve(path.dirname(configPath),root),type};
+    return {name,root:path.resolve(path.dirname(configPath),root),type,features};
   });
 }
 function demo(out,options){
@@ -190,7 +195,7 @@ async function main(){
   const allowed={setup:['python','engine'],update:['trivy-only'],watch:['hours','trivy-only'],'watch-status':[],'stop-watch':[],status:['security-only'],doctor:[],rollback:['trivy-only'],
     coverage:['out','security-only','composer'],scan:['scope','root','config','type','out','fail-on','security-only'],
     demo:['out','security-only'],prioritize:['input','out'],review:['input','out'],summarize:['input','out'],
-    checklist:['config','type','out']};
+    checklist:['config','root','type','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
   try{

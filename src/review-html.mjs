@@ -78,19 +78,21 @@ ${projects.map(p=>`<p><b>${esc(p.name)}</b>　${[esc(p.branch),esc(p.commit).sli
 }
 
 function checklists(projects){
-  const lists=projects.filter(p=>Array.isArray(p.checklist?.items)&&p.checklist.items.length);
+  const lists=projects.filter(p=>Array.isArray(p.checklist?.items)&&(p.checklist.items.length||p.checklist.version===2));
   if(!lists.length)return '';
   return `<section id="checklists" aria-labelledby="checklist-title">
 <h2 id="checklist-title">业务风险核对清单</h2>
 <p class="meta">请开发人员逐项核实。待核实项不代表已发现漏洞，不计入扫描命中数或风险分级。此处仅按项目筛选。</p>
 ${lists.map(p=>{
-    const {label,source,items}=p.checklist;
+    const {version,label,source,items,summary,notice}=p.checklist;
+    const dynamic=version===2;
     const origin=source==='auto'?'根据名称推断':source==='fallback'?'未识别项目类型':'';
+    const counts=dynamic?esc(summary):items.length+' 项';
     return `<table data-project="${esc(p.name)}">
-<caption><b>${esc(p.name)}</b>　${[esc(label),origin,items.length+' 项'].filter(Boolean).join('　')}</caption>
-<colgroup><col class="code"><col class="topic"><col><col class="owner"><col class="state"></colgroup>
-<thead><tr><th scope="col">编号</th><th scope="col">风险类型</th><th scope="col">核对内容</th><th scope="col">责任方</th><th scope="col">状态</th></tr></thead>
-<tbody>${items.map(r=>`<tr><td class="mono">${esc(r.id)}</td><td><b>${esc(r.title)}</b></td><td>${esc(r.verify)}</td><td>${esc(r.owner)}</td><td>${esc(r.status)}</td></tr>`).join('\n')}</tbody>
+<caption><b>${esc(p.name)}</b>　${[esc(label),origin,counts].filter(Boolean).join('　')}${dynamic?`<small>${esc(notice)}</small>`:''}</caption>
+<colgroup><col class="code"><col class="topic">${dynamic?'<col class="basis">':''}<col><col class="owner"><col class="state"></colgroup>
+<thead><tr><th scope="col">编号</th><th scope="col">风险类型</th>${dynamic?'<th scope="col">适用性与依据</th>':''}<th scope="col">核对内容</th><th scope="col">责任方</th><th scope="col">${dynamic?'人工进度':'状态'}</th></tr></thead>
+<tbody>${items.map(r=>`<tr><td class="mono">${esc(r.id)}</td><td><b>${esc(r.title)}</b></td>${dynamic?`<td><strong>${esc(r.applicability)}</strong><small>${esc(r.reason)}</small></td>`:''}<td>${esc(r.verify)}</td><td>${esc(r.owner)}</td><td>${esc(r.status)}</td></tr>`).join('\n')}</tbody>
 </table>`;
   }).join('\n')}
 </section>`;
@@ -213,17 +215,18 @@ th{background:#f5f8fb;font-weight:500;color:var(--sub);font-size:13px;padding-bl
 #to-checklists{color:var(--accent);font-weight:600}#checklists{margin-top:32px;padding-top:16px;border-top:1px solid var(--line)}
 #checklists h2{margin:0 0 5px;font-size:20px}#checklists table{background:white;margin-top:18px}
 #checklists caption{text-align:left;color:var(--sub);padding:10px 14px;border-radius:8px 8px 0 0;background:#e7eef3;break-after:avoid}
-#checklists caption b{color:#233f54;font-size:16px}#checklists .code{width:14%}#checklists .topic{width:19%}#checklists .owner{width:14%}#checklists .state{width:11%}
+#checklists caption b{color:#233f54;font-size:16px}#checklists small{display:block;margin-top:3px}#checklists strong{color:#23506c;font-weight:600}
+#checklists .code{width:12%}#checklists .topic{width:15%}#checklists .basis{width:22%}#checklists .owner,#checklists .state{width:11%}
 footer{margin-top:14px;line-height:1.9}footer a{float:right;color:var(--accent)}
 @media screen and (max-width:980px){.board{grid-template-columns:1fr;gap:10px}.scale{padding:8px}.grades button{padding:6px 10px}.grades b{font-size:20px}.tools .grow{display:none}th,td{padding:10px}.more{width:11%}.num{width:8%}}
 @media screen and (max-width:710px){body{padding:0 14px 30px}.intro{margin:20px 0 12px}h1{font-size:22px}.grades button{padding:6px 4px;text-align:center}.tools input{flex:1 1 190px;min-width:0}.tools select{flex:1 1 110px}.board{margin-bottom:15px}.sub span,.brand small,colgroup,thead tr+tr{display:none}
 table,thead,thead tr,thead th,.entry,.detail,.detail td,.detail-grid{display:block}.item{display:grid;grid-template-columns:34px 1fr 58px;padding:12px 10px;gap:4px 8px;border-bottom:1px solid var(--line)}.item td{border:0;display:block;padding:0}.index{font-size:12px;grid-row:1/4}.location,.edition{grid-column:2/-1}.item .control{grid-area:1/3}.edition{font-size:12px}.detail td{padding:14px}.detail-grid p{margin-bottom:10px}}
 @media screen and (max-width:710px){
-#checklists table:not([hidden]),#checklists caption,#checklists tbody{display:block}#checklists thead{display:none}
+#checklists table:not([hidden]),#checklists caption,#checklists tbody{display:block}#checklists thead,#checklists table[hidden]{display:none}
 #checklists tbody tr{display:grid;grid-template-columns:1fr auto;gap:5px 12px;border-bottom:1px solid var(--line);padding:12px}
 #checklists td{padding:0;border:0}#checklists td:not(:first-child):not(:last-child){grid-column:1/-1}
-#checklists td:last-child{grid-area:1/2}#checklists td:first-child,#checklists td:nth-child(4),#checklists td:last-child{font-size:13px;color:var(--sub)}
-#checklists td:nth-child(4)::before{content:"责任方　"}}
+#checklists td:last-child{grid-area:1/2}#checklists td:first-child,#checklists td:nth-last-child(2),#checklists td:last-child{font-size:13px;color:var(--sub)}
+#checklists td:nth-last-child(2)::before{content:"责任方　"}#checklists td small{display:inline;margin-left:8px}}
 @page{size:A4 landscape;margin:12mm}
 @media print{#to-checklists{display:none}#checklists{break-before:page;border:0;margin:0;padding:0}#checklists tbody{break-inside:auto}}
 @media print{body{padding:0;font-size:10pt;color:#000;background:white}.interactive .tools,.interactive #print,.interactive .control,details.info,.board,.sub span,footer a,header,.more{display:none}

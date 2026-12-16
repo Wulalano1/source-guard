@@ -169,14 +169,21 @@ function scopeDetails(lines,p) {
 export function renderChecklists(projects,standalone=false) {
   const lists=projects.filter(p=>p.checklist?.items.length);
   if(!lists.length)return '';
+  const dynamic=lists.some(p=>p.checklist.version===2);
   const lines=[(standalone?'#':'##')+' 业务风险核对清单','',
-    standalone?'仅根据项目类型整理，未读取业务源码或运行扫描。':'以下事项由开发人员结合业务核实，不计入扫描命中数或发布检查。',
-    '生成时统一标为“待核实”。请在工作副本中记录核对结果，状态可选 '+checklistStatuses.join('、')+'。',''];
+    standalone?(dynamic?'仅在本地识别项目使用的技术和功能，未运行漏洞扫描。':'静态模板仅根据项目类型整理，未读取业务源码或运行扫描。'):
+      '以下事项由开发人员结合业务核实，不计入扫描命中数或发布检查。',
+    ...(dynamic?['适用性表示核对范围。请先确认“可能适用”的功能是否在用，确认适用不代表存在漏洞。']:[]),
+    '请在工作副本中记录人工核对进度，可选“'+checklistStatuses.join('”、“')+'”。',''];
   for(const {name,checklist:c} of lists){
-    const source=({config:'已指定',auto:'根据名称推断',fallback:'类型待确认，仅列通用项'})[c.source];
-    lines.push((standalone?'## ':'### ')+md(name),'',c.label+'（'+source+'），共 '+c.items.length+' 项。','',
-      '| 编号 | 风险类型 | 核对内容 | 责任方 | 状态 |','|---|---|---|---|---|');
-    for(const r of c.items)lines.push('| '+[r.id,r.title,r.verify,r.owner,r.status].map(md).join(' | ')+' |');
+    const source=({config:'已指定',auto:'根据名称推断',fallback:'类型待确认'})[c.source];
+    const v2=c.version===2;
+    lines.push((standalone?'## ':'### ')+md(name),'',c.label+'（'+source+'），待核对 '+c.items.length+' 项。','');
+    if(v2)lines.push(c.summary,c.notice,'');
+    const columns=['编号','风险类型',...(v2?['适用性','判断依据']:[]),'核对内容','责任方','核对进度'];
+    lines.push('| '+columns.join(' | ')+' |','|'+'---|'.repeat(columns.length));
+    for(const r of c.items)lines.push('| '+[r.id,r.title,...(v2?[r.applicability,r.reason]:[]),r.verify,r.owner,r.status].map(md).join(' | ')+' |');
+    if(c.excluded?.length)lines.push('','已明确不适用，未列入待办的编号为 '+c.excluded.map(r=>r.id).join('、')+'。');
     lines.push('');
   }
   return lines.join('\n');
