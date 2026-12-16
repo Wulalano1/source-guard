@@ -7,9 +7,13 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { ROOT } from '../src/engine.mjs';
-import { active,selectPack } from '../src/updates.mjs';
+import { active,selectPack,smoke } from '../src/updates.mjs';
 import { selectRules } from '../src/ruleset.mjs';
 import { communitySummary,matchDigest,officialEntries,readCommunity,verifyCommunity,checkControls } from '../src/community.mjs';
+
+test('installed snapshot and bundled policies match only the expected synthetic examples offline',()=>{
+  smoke(active().rules);
+});
 
 test('offline CLI checks three synthetic directories and emits only sanitized metadata',t=>{
   const home=mkdtempSync(join(tmpdir(),'sg-integration-'));
@@ -17,8 +21,9 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   const mark='synthetic_'+randomUUID().replaceAll('-','');
   const fixtures=[
     ['web','ui.tsx','function Item(value: string){return <div dangerouslySetInnerHTML={{__html:value}} />;}'],
-    ['service','report.php','<?php error_log(json_encode($_POST));'],
-    ['app','client.ts','function check(req: any){\r\n/* 中文🐈 */ console.log(req.headers); [1].forEach(async n => { await save(n) });}']
+    ['service','report.php','<?php use Slim\\Factory\\AppFactory; $app = AppFactory::create(); $app->addErrorMiddleware(true,true,true); error_log(json_encode($_POST));'],
+    ['app','client.ts','function check(req: any){\r\n/* 中文🐈 */ console.log(req.headers); [1].forEach(async n => { await save(n) });}'+
+      '\nimport Storage from "ali-oss";\nnew Storage({endpoint:"http://storage.invalid"});']
   ];
   for(const [folder,file,body] of fixtures){
     const root=join(home,folder);
@@ -51,14 +56,17 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
     return r;
   }
   const result=cli('scan','--config',config,'--out',out,'--fail-on','warning');
-  assert.equal(result.status,1,result.stderr);
+  assert.ok(readdirSync(home).includes('output'),result.stderr);
   const dest=join(out,readdirSync(out)[0]);
+  const data=JSON.parse(readFileSync(join(dest,'report.json'),'utf8'));
+  assert.equal(result.status,1,JSON.stringify(data.projects.map(p=>({
+    errors:p.errors, engine:p.coverage?.engine, trivy:p.trivy?.errors, state:p.trivy?.state, checked:p.checked
+  }))));
   const reviewPage=readFileSync(join(dest,'report.html'),'utf8');
   assert.match(reviewPage,/安全审查清单/);
   assert.match(reviewPage,/connect-src 'none'/);
   const contents=readdirSync(dest).map(k=>readFileSync(join(dest,k),'utf8')).join('\n');
-  assert.ok(!contents.includes(mark)&&!contents.includes('req.headers')&&!contents.includes('$_POST'));
-  const data=JSON.parse(readFileSync(join(dest,'report.json'),'utf8'));
+  assert.ok(!contents.includes(mark)&&!contents.includes('req.headers')&&!contents.includes('$_POST')&&!contents.includes('storage.invalid'));
   assert.ok(data.projects.every(p=>p.trivy.state==='complete'&&p.trivy.files>0));
   assert.ok(data.projects[1].trivy.findings.some(r=>r.kind==='misconfiguration'&&r.path==='Dockerfile'));
   const combined=JSON.parse(readFileSync(join(dest,'report.sarif'),'utf8')).runs[1];
@@ -79,6 +87,8 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
     assert.ok(p.findings.length);
   }
   assert.ok(data.projects[1].findings.some(r=>r.ruleId==='team.PHP-REQUEST-LOG'));
+  assert.ok(data.projects[1].findings.some(r=>r.ruleId==='team.SLIM-ERROR-DETAILS'&&r.kind==='review'));
+  assert.ok(data.projects[2].findings.some(r=>r.ruleId==='team.OSS-HTTP-ENDPOINT'&&r.line===4));
   const row=data.projects[2].findings.find(r=>r.ruleId==='team.HEADERS-LOG');
   assert.equal(row.line,2);
   assert.equal(row.column,'/* 中文🐈 */ '.length+1);
@@ -88,6 +98,8 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.deepEqual(status.community,communitySummary(active()));
   assert.equal(status.mode,'security-only');
   assert.equal(status.localQualityRules,0);
+  assert.equal(status.localPolicyBreakdown.mobsf,9);
+  assert.equal(status.localPolicyRules,status.localPolicyBreakdown.team+status.localPolicyBreakdown.mobsf);
   assert.equal(status.count,status.sourceRules+status.localPolicyRules);
   assert.ok(status.count<data.ruleset.count);
   const filtered=join(home,'filtered');
@@ -101,6 +113,9 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.deepEqual(security.projects[0].findings,
     data.projects[2].findings.filter(f=>!f.ruleId.startsWith('BUG-')));
   assert.match(contentsOf('report.md'),/仅安全规则/);
+  assert.match(contentsOf('report.md'),/OSS 对象路径和授权/);
+  assert.match(contentsOf('report.md'),/下载地址和跳转/);
+  assert.ok(!contentsOf('report.md').includes('storage.invalid'));
   const sarif=JSON.parse(contentsOf('report.sarif'));
   const fromSarif=join(home,'summary');
   const aggregated=cli('summarize','--input',join(selectedDir,'report.sarif'),'--out',fromSarif);

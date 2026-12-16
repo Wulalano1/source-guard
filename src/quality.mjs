@@ -296,7 +296,7 @@ export function inspectQuality(text, path, includeSdk = false, includeQuality = 
     }
     function visit(node) {
       recordBindings(node, scopes, sdk)
-      if (sdk && ts.isCallExpression(node)) calls.push(node)
+      if (sdk && (ts.isCallExpression(node) || ts.isNewExpression(node))) calls.push(node)
       if (includeQuality) checkQuality(node)
       ts.forEachChild(node, visit)
     }

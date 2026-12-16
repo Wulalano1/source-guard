@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseComposer, phpScope, safePhpScope, renderPhpDetails } from '../src/php-scope.mjs';
+import { standards } from '../src/standards.mjs';
 import { scanSource, exitStatus, readComposerLock } from '../src/source.mjs';
 import { renderMarkdown, renderSarif } from '../src/report.mjs';
 
@@ -34,6 +35,28 @@ test('standalone Eloquent has two conditional rules, package lookalikes and dev 
   assert.match(md,/未识别到 Slim 专用规则/);
   assert.doesNotMatch(JSON.stringify(scope)+md,/PRIVATE_MARKER/);
   assert.deepEqual(safePhpScope(scope.summary),scope.summary);
+});
+
+test('Slim application, PSR-7 implementation and OSS SDK each need their own dependency signal',()=>{
+  const targets={
+    'team.SLIM-ERROR-DETAILS':'slim/slim',
+    'team.SLIM-PSR7-CORS':'slim/psr7',
+    'team.PHP-OSS-WRITE-ACL':'aliyuncs/oss-sdk-php'
+  };
+  const selected=standards.filter(r=>Object.hasOwn(targets,r.id));
+  assert.equal(phpScope(selected,{state:'missing'}).summary.counts.unknown,3);
+  for(const [id,name] of Object.entries(targets)){
+    const {details,summary}=phpScope(selected,parseComposer(lock(name)));
+    assert.deepEqual(details.filter(r=>r.status==='matched').map(r=>r.id),[id]);
+    assert.equal(summary.counts.noEvidence,2);
+    assert.deepEqual(safePhpScope(summary),summary);
+  }
+  const scope=phpScope(selected,parseComposer(lock(...Object.values(targets))));
+  assert.deepEqual(scope.summary.rows,[
+    {family:'Slim',status:'matched',count:2,added:0},
+    {family:'阿里云 OSS',status:'matched',count:1,added:0}
+  ]);
+  assert.doesNotMatch(renderPhpDetails(scope,snap),/未识别到 Slim 专用规则/);
 });
 
 test('framework dependencies are distinct and the cached classification is not trusted',()=>{
@@ -82,7 +105,8 @@ test('nested lock is metadata only, ambiguous or invalid data leaves findings an
     const p=result.projects[0],scope=p.coverage.phpScope;
     assert.equal(scope.state,state);
     assert.equal(scope.counts.total,p.coverage.languages[0].applicable);
-    assert.equal(scope.counts.noEvidence,state==='available'?5:0);
+    assert.equal(scope.counts.noEvidence,state==='available'?7:0);
+    assert.equal(scope.counts.matched,state==='available'?1:0);
     assert.equal(p.findings.length,1);
     assert.equal(exitStatus(result,'error'),0);
     assert.equal(p.checked,p.files);

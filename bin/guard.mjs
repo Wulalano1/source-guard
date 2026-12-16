@@ -10,6 +10,8 @@ import { localPath, readLocal, readComposerLock, validateProjectList } from '../
 import { languages,supports } from '../src/catalog.mjs';
 import { selectRules } from '../src/ruleset.mjs';
 import { sdkRules } from '../src/sdk.mjs';
+import { mobileRules } from '../src/mobile-standards.mjs';
+import pkg from '../package.json' with {type:'json'};
 import { examples, verifyExamples } from '../src/fixture.mjs';
 import { coverage } from '../src/coverage.mjs';
 import { summarizeExternal, renderExternal } from '../src/external.mjs';
@@ -79,9 +81,10 @@ function describeSnapshot(b,options){
   const {rules,mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules}=selectRules(b,options);
   const byLang=Object.fromEntries([...languages].map(l=>[l,rules.filter(r=>supports(r,l)).length+
     (['javascript','typescript'].includes(l)?sdkRules.length+localQualityRules:0)]));
-  return {version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,trivy:trivyStatus(),
+  return {toolVersion:pkg.version,version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,trivy:trivyStatus(),
     registryDate:b.registryDate??null,community:communitySummary(b),
     mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules,byLang,
+    localPolicyBreakdown:{mobsf:mobileRules.length,team:localPolicyRules-mobileRules.length},
     kev:{version:b.kev.version,date:b.kev.date,entries:b.kev.items.length},packs:b.packs,
     ...(b.added!==undefined?{added:b.added,changed:b.changed,removed:b.removed}:{})};
 }

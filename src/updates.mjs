@@ -5,7 +5,8 @@ import { parseKev } from './advisories.mjs';
 import { languages, normalizeLanguage, validId, extensions } from './catalog.mjs';
 import { LOCAL, hash, atomicWrite, date, inspectPolicy, CORE_VERSION } from './engine.mjs';
 import { examples, verifyExamples } from './fixture.mjs';
-import { policies, standardFixtures,standards,publicRules } from './standards.mjs';
+import { policies,standards,publicRules } from './standards.mjs';
+import { standardFixtures } from './standard-fixtures.mjs';
 import { inspectQuality } from './quality.mjs';
 import { mergeCommunity, matchDigest } from './community.mjs';
 
@@ -45,7 +46,7 @@ export function selectPack(data) {
   const selected=[];
   for(const rule of pack.rules){
     if(!validId(rule?.id)||!Array.isArray(rule.languages) || !rule.languages.every(k=>typeof k==='string'))throw Error('INVALID_RULE');
-    if(rule.id.startsWith('team.') || !rule.languages.some(x=>languages.has(normalizeLanguage(x))))continue;
+    if(/^(team|mobsf)\./.test(rule.id) || !rule.languages.some(x=>languages.has(normalizeLanguage(x))))continue;
     if(!['security','correctness','best-practice'].includes(rule.metadata?.category))continue;
     if(!['search','taint'].includes(rule.mode??'search')||!isPlain(rule))continue;
     if(!['ERROR','WARNING','INFO'].includes(rule.severity)|| typeof rule.message!=='string')continue;
@@ -57,6 +58,10 @@ export function selectPack(data) {
 }
 
 export function smoke(rules) {
+  const ids=new Set(standards.map(r=>r.id));
+  const digests=new Set(standards.map(matchDigest));
+  if(ids.size!==standards.length||digests.size!==standards.length||
+    publicRules({rules}).some(r=>digests.has(matchDigest(r))))throw Error('POLICY_DUPLICATE_CONTENT');
   const files=Object.entries(examples).map(([relative,content])=>{
     const ext=relative.split('.').at(-1);
     return {relative,content,ext,lang:extensions[ext]};
@@ -69,19 +74,19 @@ export function smoke(rules) {
     if(check.errors.length)throw Error('POLICY_SDK_TEST_FAILED');
     for(const row of check.findings)actual.push([f.relative,row.ruleId,row.line,row.column]);
   }
-  for(const [file,yes,no] of standardFixtures){
+  for(const [,file,yes,no] of standardFixtures){
     const ext=file.split('.').at(-1);
     for(const content of [yes,no])files.push({relative:files.length+'-'+file,content,ext,lang:extensions[ext]});
   }
   const check=inspectPolicy(files,policies({rules}));
-  const own=check.issues.filter(([index,id])=>index>=from&&id.startsWith('team.'));
-  for (const [i] of standardFixtures.entries()){
-    const id=standards[Math.min(i,standards.length-1)].id;
-    if(!own.some(([index,key])=>index===from+2*i&&id===key) ||
-      own.some(([index])=>index===from+2*i+1))throw Error('POLICY_TEAM_TEST_FAILED');
-  }
   if(check.errors || check.invalid.length || !files.every((_,i)=>check.scanned.includes(i)))
     throw Error('POLICY_MISSING_FILE');
+  // Exactly one expected match on each positive and none on its control.
+  // An unexpected upstream overlap must be reviewed before switching snapshots.
+  const hits=check.issues.filter(([index])=>index>=from);
+  if(hits.length!==standardFixtures.length||standardFixtures.some(([id],i)=>
+    !ids.has(id)||!hits.some(([index,key])=>index===from+2*i&&key===id)))
+    throw Error('POLICY_TEAM_TEST_FAILED');
   for(const [i,id,line,col] of check.issues)if(i<from)actual.push([files[i].relative,id,line,col]);
   verifyExamples(actual);
 }

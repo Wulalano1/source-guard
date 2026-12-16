@@ -7,6 +7,7 @@ import { scanSource, exitStatus } from '../src/source.mjs';
 import { coverage } from '../src/coverage.mjs';
 import { supports } from '../src/catalog.mjs';
 import { standards } from '../src/standards.mjs';
+import { mobileRules } from '../src/mobile-standards.mjs';
 import { sdkRules } from '../src/sdk.mjs';
 import { qualityRules } from '../src/quality.mjs';
 
@@ -19,9 +20,9 @@ const snapshot = {
   })),
 };
 const onlySecurity = { securityOnly: true };
-const teamCount = standards.length + sdkRules.length;
-const securityCount = teamCount + 1;
-const allCount = teamCount + snapshot.rules.length + qualityRules.length;
+const localCount = standards.length + sdkRules.length;
+const securityCount = localCount + 1;
+const allCount = localCount + snapshot.rules.length + qualityRules.length;
 
 function sample(t, text) {
   const root = mkdtempSync(path.join(tmpdir(), 'source-guard-mode-'));
@@ -82,17 +83,26 @@ test('security-only retains team SDK checks in a file containing a quality issue
   assert.equal(exitStatus(security, 'warning'), 1);
 });
 
-test('coverage counts the selected public, team and quality rules in each mode', () => {
+test('coverage counts public, MobSF, team and quality rules separately in each mode', () => {
   const security = coverage(snapshot, onlySecurity);
   const all = coverage(snapshot);
   const tsTeamCount = standards.filter(r => supports(r, 'typescript')).length + sdkRules.length;
   assert.ok(security.includes(`共启用 ${securityCount} 条规则`));
   assert.ok(security.includes('公开源码规则 1 条'));
-  assert.ok(security.includes(`团队安全规范 ${teamCount} 条，JS/TS 质量规则 0 条`));
+  const breakdown = `MobSF 规则 ${mobileRules.length} 条，团队安全规范 ${localCount-mobileRules.length} 条，JS/TS 质量规则 `;
+  assert.ok(security.includes(breakdown + '0 条'));
   assert.ok(security.includes(`| typescript | ${tsTeamCount + 1} | 0 |`));
   assert.doesNotMatch(security, /BUG-/);
   assert.ok(all.includes(`共启用 ${allCount} 条规则`));
   assert.ok(all.includes(`公开源码规则 ${snapshot.rules.length} 条`));
+  assert.ok(all.includes(breakdown + qualityRules.length + ' 条'));
+  for (const report of [security, all]) {
+    const mobileSection = report.split('## MobSF 规则\n')[1].split('## 团队安全规范\n')[0];
+    const listed = text => [...text.matchAll(/^- (mobsf\.\S+)/gm)].map(m => m[1]);
+    assert.deepEqual(listed(mobileSection), mobileRules.map(r => r.id));
+    assert.deepEqual(listed(report), listed(mobileSection));
+    assert.doesNotMatch(mobileSection, /team\./);
+  }
   assert.ok(all.includes(`| typescript | ${tsTeamCount + snapshot.rules.length} | ${qualityRules.length} |`));
   for (const r of sdkRules) assert.ok(security.includes(r.ruleId), r.ruleId);
   for (const r of qualityRules) assert.ok(all.includes(r.ruleId), r.ruleId);

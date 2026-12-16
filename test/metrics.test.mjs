@@ -7,6 +7,9 @@ import {spawnSync} from 'node:child_process';
 import {scanSource,exitStatus} from '../src/source.mjs';
 import {renderMarkdown,renderSarif} from '../src/report.mjs';
 import {ROOT} from '../src/engine.mjs';
+import {supports} from '../src/catalog.mjs';
+import {standards} from '../src/standards.mjs';
+import {sdkRules} from '../src/sdk.mjs';
 
 const snap={id:'a'.repeat(64),checked:'2026-12-16',rules:[
   {id:'sample.multi',languages:['js','ts','php'],metadata:{category:'security',cwe:['CWE-200']},severity:'WARNING'},
@@ -36,7 +39,8 @@ test('language and extension counts, filtered roots and revision match all three
   const p=result.projects[0],m=p.coverage;
   assert.deepEqual([p.files,p.checked,p.skipped,p.errors.length],[4,4,0,0]);
   assert.equal(p.revision.branch,'fix/fixture');
-  assert.equal(m.applicable,result.ruleset.count-2); // Swift fixture and Android standard
+  const applicable=standards.filter(r=>['php','javascript','typescript'].some(lang=>supports(r,lang)));
+  assert.equal(m.applicable,2+applicable.length+sdkRules.length); // sample.multi and sample.more count once each
   assert.ok(sum(m.languages,'applicable')>m.applicable);
   assert.equal(sum(m.categories,'enabled'),result.ruleset.count);
   assert.equal(sum(m.categories,'applicable'),m.applicable);

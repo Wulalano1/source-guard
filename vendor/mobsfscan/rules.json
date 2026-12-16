@@ -1,0 +1,182 @@
+{
+  "webview_mixed_content": {
+    "languages": [
+      "java"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "$W.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW)\n"
+          },
+          {
+            "pattern": "setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW)\n"
+          },
+          {
+            "pattern": "$W.setMixedContentMode($S.MIXED_CONTENT_ALWAYS_ALLOW)\n"
+          },
+          {
+            "pattern": "setMixedContentMode($S.MIXED_CONTENT_ALWAYS_ALLOW)\n"
+          }
+        ]
+      }
+    ],
+    "severity": "ERROR",
+    "cwe": "cwe-319"
+  },
+  "ignore_ssl_certificate_errors": {
+    "languages": [
+      "java"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "$RET onReceivedSslError(WebView $W, SslErrorHandler $H, SslError $E) {\n  ...\n  $H.proceed();\n}\n"
+          }
+        ]
+      }
+    ],
+    "severity": "ERROR",
+    "cwe": "cwe-295"
+  },
+  "world_readable": {
+    "languages": [
+      "java"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "Context.MODE_WORLD_READABLE\n"
+          }
+        ]
+      }
+    ],
+    "severity": "WARNING",
+    "cwe": "cwe-276"
+  },
+  "world_writeable": {
+    "languages": [
+      "java"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "Context.MODE_WORLD_WRITEABLE\n"
+          }
+        ]
+      }
+    ],
+    "severity": "WARNING",
+    "cwe": "cwe-276"
+  },
+  "android_kotlin_webview_allow_file_from_url": {
+    "languages": [
+      "kotlin"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "$S.setAllowFileAccessFromFileURLs(true)\n"
+          },
+          {
+            "pattern": "$S.setAllowUniversalAccessFromFileURLs(true)\n"
+          },
+          {
+            "pattern": "$S.allowFileAccessFromFileURLs = true\n"
+          },
+          {
+            "pattern": "$S.allowUniversalAccessFromFileURLs = true\n"
+          }
+        ]
+      }
+    ],
+    "severity": "WARNING",
+    "cwe": "cwe-200"
+  },
+  "android_kotlin_webview_ignore_ssl": {
+    "languages": [
+      "kotlin"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "override fun onReceivedSslError($W: WebView, $H: SslErrorHandler, $E: SslError) {\n  ...\n  $H.proceed()\n  ...\n}\n"
+          },
+          {
+            "pattern": "fun onReceivedSslError($W: WebView, $H: SslErrorHandler, $E: SslError) {\n  ...\n  $H.proceed()\n  ...\n}\n"
+          }
+        ]
+      }
+    ],
+    "severity": "ERROR",
+    "cwe": "cwe-295"
+  },
+  "android_kotlin_webview_mixed_content": {
+    "languages": [
+      "kotlin"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "$S.setMixedContentMode($X.MIXED_CONTENT_ALWAYS_ALLOW)\n"
+          },
+          {
+            "pattern": "$S.mixedContentMode = $X.MIXED_CONTENT_ALWAYS_ALLOW\n"
+          }
+        ]
+      }
+    ],
+    "severity": "ERROR",
+    "cwe": "cwe-319"
+  },
+  "android_kotlin_world_readable": {
+    "languages": [
+      "kotlin"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "Context.MODE_WORLD_READABLE\n"
+          },
+          {
+            "pattern": "$C.getSharedPreferences($N, 1)\n"
+          },
+          {
+            "pattern": "$C.openFileOutput($N, 1)\n"
+          }
+        ]
+      }
+    ],
+    "severity": "WARNING",
+    "cwe": "cwe-276"
+  },
+  "android_kotlin_world_writable": {
+    "languages": [
+      "kotlin"
+    ],
+    "patterns": [
+      {
+        "pattern-either": [
+          {
+            "pattern": "Context.MODE_WORLD_WRITEABLE\n"
+          },
+          {
+            "pattern": "$C.getSharedPreferences($N, 2)\n"
+          },
+          {
+            "pattern": "$C.openFileOutput($N, 2)\n"
+          }
+        ]
+      }
+    ],
+    "severity": "WARNING",
+    "cwe": "cwe-276"
+  }
+}

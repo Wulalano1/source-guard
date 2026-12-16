@@ -4,9 +4,9 @@ import { supports, validId } from './catalog.mjs';
 const known = new Set([
   'slim/slim','slim/psr7','php-di/php-di','php-di/slim-bridge','illuminate/database',
   'laravel/framework','symfony/framework-bundle','symfony/symfony','doctrine/orm',
-  'doctrine/dbal','roots/wordpress','johnpbloch/wordpress','wordpress/wordpress'
+  'doctrine/dbal','roots/wordpress','johnpbloch/wordpress','wordpress/wordpress','aliyuncs/oss-sdk-php'
 ]);
-const families = ['PHP 通用','Slim','Laravel','WordPress 插件','Symfony','Doctrine','其他'];
+const families = ['PHP 通用','Slim','阿里云 OSS','Laravel','WordPress 插件','Symfony','Doctrine','其他'];
 const labels = {
   generic:'通用', matched:'依赖匹配', conditional:'取决于写法', noEvidence:'未见对应依赖', unknown:'待确认'
 };
@@ -50,7 +50,9 @@ function classify(id,deps) {
   if(id.startsWith('php.symfony.'))return check('Symfony','symfony/framework-bundle','symfony/symfony');
   if(id.startsWith('php.doctrine.security.audit.doctrine-dbal-'))return check('Doctrine','doctrine/dbal');
   if(id.startsWith('php.doctrine.security.audit.doctrine-orm-'))return check('Doctrine','doctrine/orm');
-  if(id.startsWith('php.slim.'))return check('Slim','slim/slim');
+  if(id.startsWith('php.slim.')||id==='team.SLIM-ERROR-DETAILS')return check('Slim','slim/slim');
+  if(id==='team.SLIM-PSR7-CORS')return check('Slim','slim/psr7');
+  if(id==='team.PHP-OSS-WRITE-ACL')return check('阿里云 OSS','aliyuncs/oss-sdk-php');
   return ['其他','unknown'];
 }
 function totals(rows) {

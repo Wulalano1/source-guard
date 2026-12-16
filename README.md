@@ -31,7 +31,9 @@ node bin/guard.mjs coverage --security-only
 node bin/guard.mjs demo --security-only
 ```
 
-仅安全模式只加载标记为 `security` 的公开规则和团队安全规范，跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查仍使用同一个语法解析器，解析失败仍会标记为检查不完整。快照 `55e1f51bcd411bfd` 含 821 条原有公开规则、98 条社区补充规则和 7 条团队规则，合计 926 条。实际以本地状态为准。PHP 从 42 条增至 64 条，其中本次新增的 22 条有 17 条针对特定框架。
+仅安全模式跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查继续使用本地语法解析器，解析失败会标记为检查不完整。0.5.0 配合快照 `55e1f51bcd411bfd` 启用 947 条源码安全规则，其中 Registry 821 条、社区补充 98 条、MobSF 9 条、团队规则 19 条。Trivy 的漏洞公告单独统计。具体见[本次增补及适用边界](docs/专项安全规则.md)。
+
+`status` 中的 `version` 表示公开规则快照，`toolVersion` 表示工具版本。随工具分发的规则总数为 `localPolicyRules`，`localPolicyBreakdown` 列出其中的 MobSF 和团队规则。复核历史报告时应同时核对工具版本和快照。
 
 Markdown 报告标注“仅安全规则”或“全部规则”。JSON 的 `ruleset.mode` 和 SARIF 的 `runs[].properties.ruleset.mode` 分别用 `security-only` 或 `all` 表示选择，`count` 表示启用的规则总数。库调用可传 `scan(projects, { securityOnly: true })`。规则更新和 `doctor` 自检始终使用完整的对照样例。
 
@@ -82,7 +84,7 @@ node bin/guard.mjs coverage --security-only --composer ".\service\composer.lock"
 
 普通源码报告遇到 PHP 文件时也会附上这份统计。项目内只有一份可用锁文件、且所有候选 PHP 文件都在它所在的目录树下时才关联依赖。多服务仓库可以逐个传入锁文件核对。缺少依据时框架规则标为待确认。JSON 和 SARIF 的 `coverage.phpScope` 分别给出安全规则总计和其中的 GitHub 补充数量。
 
-例如，Slim 4 单独使用 Eloquent 时，快照 `55e1f51bcd411bfd` 的 64 条 PHP 规则中有 38 条通用、2 条取决于代码写法、24 条未见对应依赖。[逐组说明和 GitHub 调研](docs/安全规则库调研.md#slim-4-与独立-eloquent)。估算仅用于解释报告，原有规则、命中和退出条件保持不变。
+例如，生产依赖包含 Slim 4、Slim PSR-7 和独立的 Eloquent，未安装阿里云 PHP OSS SDK 及其他目标框架时，0.5.0 配合上述快照的 67 条 PHP 规则中，有 38 条通用、2 条匹配 Slim 依赖、2 条取决于 Eloquent 写法、25 条未见对应依赖。依赖统计只用来解释适用条件，不会关闭任何规则。
 
 ## 结果怎么判断
 
@@ -127,7 +129,9 @@ JSON 的 `projects[].revision`、`projects[].coverage` 与 SARIF 的 `runs[].pro
 
 | 场景 | 规则判断 | 边界和验证 |
 |---|---|---|
-| 阿里云 OSS | JS/TS 中确认使用 `ali-oss`，且 `putACL` 或 `putBucketACL` 明确请求公共读写 | 不从同名方法、私有权限、公开只读或动态取值推断公共写入。公共访问限制可能拒绝请求。复核对象归属、签名范围和帐号权限 |
+| 阿里云 OSS | JS/TS、PHP 和 Go 的部分公共读写调用，JS/TS 的通配跨域来源及显式 HTTP 端点 | 跨域设置不授予写权限。另查对象归属、签名范围、最终访问地址和存储桶策略 |
+| 访问控制与 Slim | Express 跨域来源回显且允许带凭据、Spring Security 剩余请求放行、DRF 默认匿名、Slim 返回异常详情和部分通配跨域响应头 | 核对部署配置、最终响应及路由权限。公开接口本身可能符合需求 |
+| Android 和 iOS | Java/Kotlin 的部分 WebView 设置及文件共享权限，Swift 的文件保护、TLS 和钥匙串设置 | 需要原生源文件。React Native 的 JS 代码不能代替原生模块检查，未分析 APK 或 IPA |
 | 会话保护 | `express-session` 和 `cookie-session` 中明确将 `httpOnly` 或 `secure` 设为 `false` | 区分两种包的参数结构。忽略没有明确取值的调用和无法判断的覆盖。验证代理后的实际 Cookie，检查登录轮换与退出失效 |
 | 传输保护 | 使用公开规则检查 PHP cURL 对端证书验证选项 | 核对最终参数和可信 CA，在测试环境分别验证可信与不可信证书 |
 | 页面渲染 | React 直接渲染 HTML | 核对来源和上游清洗。用组件测试检查最后的 DOM |
@@ -192,6 +196,8 @@ Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList ('"' + $guar
 更新访问 [Semgrep Registry](https://semgrep.dev/registry) 的 `default`、`security-audit`、`owasp-top-ten`、`php`、`javascript`、`typescript`、`react` 七个包和 [CISA KEV](https://github.com/cisagov/kev-data) 公开目录。首次安装缺少社区归档时仅从 GitHub 的 codeload.github.com 读取[固定提交](https://github.com/semgrep/semgrep-rules/tree/bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3)。后续更新重新校验缓存、与当次 Registry 数据比对，并复测样例。固定归档不跟随上游分支自动变化。运行检查、看报告和回退都不请求网络。不会将项目、命中或凭据发给更新源。KEV 仅用于已公开利用记录的优先级排序。
 
 快照按 SHA-256 保存，校验规则数量、关键语言、目录回退和合成样例。校验和用于检测内容变化，不等同于发布者签名。更新失败后保留原版本。已有两个不同的可用快照时，用 `node bin/guard.mjs rollback` 重新验证并切回上一版。回退前先停止 `watch`，以免被下一次同步切回。规则缓存和本地报告均不随 Git 分发。
+
+MobSF 规则子集和团队规则随 Source Guard 版本发布，`update` 和 `rollback` 不改变它们。详见 [MobSF 上游版本、许可和变更记录](vendor/mobsfscan/NOTICE.md)。每次切换源码快照前检查匹配条件和正反样例，出现重复或非预期命中时保留原快照。
 
 ### 离线核对 GitHub 目录
 

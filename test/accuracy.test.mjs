@@ -30,8 +30,8 @@ function scanned(files) {
   return { scanned: files.map((_, i) => i), invalid: [], errors: 0, issues: [] };
 }
 
-test('a reported scan cannot count a Swift file with no applicable policy in a mixed batch', t => {
-  const target = project(t, { 'first.js': 'const x = 1;', 'last.swift': 'let y = 2' });
+test('a reported scan cannot count a Ruby file with no applicable policy in a mixed batch', t => {
+  const target = project(t, { 'first.js': 'const x = 1;', 'last.rb': 'y = 2' });
   const report = scanSource([target], snapshot, scanned);
   const [result] = report.projects;
   assert.deepEqual([result.files, result.checked, result.skipped], [2, 1, 1]);
