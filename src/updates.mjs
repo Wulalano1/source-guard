@@ -106,9 +106,14 @@ function readVersion(home,id) {
   return body;
 }
 export function active(home=LOCAL) {
-  const p=pointer(home);
-  if(!p)throw Error('MISSING_SNAPSHOT');
-  return {...readVersion(home,p.id),...p};
+  try {
+    const p=pointer(home);
+    if(!p)throw Error('MISSING_SNAPSHOT');
+    return {...readVersion(home,p.id),...p};
+  } catch(error) {
+    if(error instanceof SyntaxError || error instanceof TypeError || error?.code==='ENOENT')throw Error('DAMAGED_SNAPSHOT');
+    throw error;
+  }
 }
 function save(home,body) {
   const blob=JSON.stringify(body), id=hash(blob), dest=path.join(home,'snapshots',snapshotName(id));

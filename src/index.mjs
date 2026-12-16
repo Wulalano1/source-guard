@@ -14,3 +14,4 @@ export function scan(projects,{scope='source',securityOnly=false}={}){
 export {exitStatus} from './source.mjs';
 export {renderMarkdown,renderSarif} from './report.mjs';
 export {prioritize} from './advisories.mjs';
+export {summarizeExternal,renderExternal} from './external.mjs';

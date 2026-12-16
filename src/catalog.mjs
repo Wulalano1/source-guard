@@ -55,12 +55,13 @@ export function describe(rule) {
   const codes=(JSON.stringify(m.cwe??[]).match(/CWE-\d+/gi)??[]).map(x=>x.slice(4));
   const primary=codes.find(code=>guidance.some(([keys])=>keys.split(' ').includes(code)))??codes[0];
   const guide=guidance.find(([keys])=>keys.split(' ').includes(primary));
-  const [,category,title,fix,verify]=guide??['','代码规范','复核安全编码规范','依据规则编号检查调用上下文，并对照团队安全规范调整。','补充正常与异常路径的单测，使用相同规则版本复检。'];
+  const [,category,title,fix,verify]=guide??['',m.category==='security'?'其他安全类别':'代码规范','复核安全编码规范','依据规则编号检查调用上下文，并对照团队安全规范调整。','补充正常与异常路径的单测，使用相同规则版本复检。'];
   return {ruleId:rule.id,level:rule.severity==='ERROR'?'error':rule.severity==='WARNING'?'warning':'info',
     category,title,fix,verify,cwe:primary?'CWE-'+primary:'',confidence:({high:'high',medium:'medium',low:'low'})[String(m.confidence||'').toLowerCase()]??'unknown',
     kind:m.category==='correctness'?'quality':m.confidence==='HIGH'?'policy':'review',
     ...apiAdvice.get(rule.id)};
 }
+export const riskCategories = guidance.map(([,category])=>category);
 export const review = [
  {title:'OSS 上传和读取',verify:'检查对象名和目录由谁生成、签名是否限制租户、操作和有效期。用存储替身覆盖本人、他人和过期三种情况。实际 Bucket 策略和公共访问限制需另行确认。'},
  {title:'会话保护',verify:'核实生产环境实际下发的 Cookie 属性、代理配置、登录后会话轮换及退出失效。代码命中无法证明已发生劫持。'},

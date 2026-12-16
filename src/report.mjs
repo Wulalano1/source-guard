@@ -1,3 +1,6 @@
+import {errorLabels, exclusionLabels, safeMetrics, safeRevision} from './metrics.mjs';
+import {extensions} from './catalog.mjs';
+
 const kinds = { policy: '安全规范', quality: '代码质量', review: '需人工复核' };
 const levels = { error: '错误', warning: '警告', info: '提示' };
 const confidence = { high: '高', medium: '中', low: '低' };
@@ -67,12 +70,13 @@ function project(raw, activeRules) {
   if (activeRules === 0) issues.push('未加载检查规则，无法判断检查结果');
   if (!checked) issues.push('没有已检查文件，不能判断是否存在问题');
   if (skipped) issues.push('有 '+skipped+' 个候选文件未完成全部检查，需确认解析和文件大小限制');
-  if (errors) issues.push(`有 ${errors} 项检查异常，错误详情未写入报告`);
+  if (errors) issues.push(`有 ${errors} 项检查异常，未保留原始诊断内容`);
   if ([files, checked, skipped, errors].includes(null) || !Array.isArray(raw?.findings) ||
       checked + skipped !== files) {
     issues.push('统计信息缺失或不一致，请核对检查范围');
   }
-  return { name, files, checked, skipped, errors, findings, totals, issues };
+  return { name, files, checked, skipped, errors, findings, totals, issues,
+    coverage:safeMetrics(raw?.coverage), revision:safeRevision(raw?.revision) };
 }
 
 function normalize(report) {
@@ -108,6 +112,46 @@ function details(row) {
   return `| ${[levels[row.level], where, rule, what, row.fix, row.verify].map(md).join(' | ')} |`;
 }
 
+function scopeDetails(lines,p) {
+  const {revision:r,coverage:m}=p;
+  if(r){
+    const branch=r.detached?'分离 HEAD':r.branch?md(r.branch):'分支未知';
+    lines.push(r.state==='unversioned'?'项目根目录未发现 Git 元数据。':
+      'Git 基准　'+branch+' · '+(r.commit?.slice(0,12)??'提交未知')+'。检查针对工作目录，未核实是否有未提交改动。','');
+  }
+  if(!m)return;
+  const n=v=>v??'未知';
+  const e=m.engine;
+  lines.push('按候选文件的语言去重，共有 **'+n(m.applicable)+' 条适用规则**。同一条规则可能适用于多种语言，各行不宜相加。','',
+    '### 文件与适用规则','',
+    '| 语言 | 候选 | 已检查 | 未完成 | 适用规则 | 命中 | 文件类型（已检查 / 候选） |',
+    '|---|---:|---:|---:|---:|---:|---|');
+  for(const l of m.languages){
+    const types=Object.entries(m.types).filter(([k])=>extensions[k]===l.language)
+      .map(([k,t])=>'.'+k+' '+n(t.checked)+'/'+n(t.files)).join('、');
+    lines.push('| '+[l.language,n(l.files),n(l.checked),l.files===null||l.checked===null?'未知':l.files-l.checked,
+      n(l.applicable),n(l.findings),types||'—'].join(' | ')+' |');
+  }
+  if(!m.languages.length)lines.push('| 无候选文件 | 0 | 0 | 0 | 0 | 0 | — |');
+  lines.push('','### 检查完整性','',
+    '引擎返回 '+n(e.batches)+' 个批次，记录错误 '+n(e.errors)+' 次，可定位到 '+n(e.affectedFiles)+' 个文件，跳过规则 '+n(e.skippedRules)+' 次。跨批次重复的错误和跳过记录按次统计。','');
+  for(const [code,total] of Object.entries(m.errors))lines.push('- '+errorLabels[code]+'　'+n(total)+' 次');
+  if(Object.keys(m.errors).length)lines.push('');
+  if(Object.keys(m.excluded).length){
+    lines.push('| 未计入候选的原因 | 文件 | 目录 | 其他条目 |','|---|---:|---:|---:|');
+    for(const [k,v] of Object.entries(m.excluded)){
+      lines.push('| '+[exclusionLabels[k],n(v.files),n(v.directories),n(v.other)].join(' | ')+' |');
+    }
+    lines.push('','排除目录只统计入口，不遍历其中的文件。');
+    if(Object.keys(m.unsupported).length)lines.push('','未支持类型　'+Object.entries(m.unsupported).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' '+n(v)).join('、')+'。');
+    lines.push('');
+  }
+  lines.push('### 分类覆盖','',
+    '| 检查类别 | 全库启用 | 项目适用 | 命中 |','|---|---:|---:|---:|');
+  for(const c of m.categories)lines.push('| '+[c.category,n(c.enabled),n(c.applicable),n(c.findings)].join(' | ')+' |');
+  lines.push('','每条规则只计入一个主类别。适用数量按语言估算，无法证明每条规则执行成功，也不能换算为漏洞检出率。','');
+}
+
 export function renderMarkdown(report) {
   const { date, engine, ruleset, projects, review } = normalize(report);
   const incomplete = projects.filter(p => p.issues.length).length;
@@ -134,16 +178,20 @@ export function renderMarkdown(report) {
     lines.push(`| ${md(p.name)} | ${counts.map(n => n ?? '未知').join(' | ')} | ${state} |`);
   }
   for (const p of projects) {
-    if (!p.issues.length && !p.findings.length) continue;
+    if (!p.issues.length && !p.findings.length && !p.coverage && !p.revision) continue;
     lines.push('', `## ${md(p.name)}`, '');
     for (const issue of p.issues) lines.push(`- ${issue}。`);
+    if(p.issues.length)lines.push('');
+    scopeDetails(lines,p);
     if (p.findings.length) {
-      if (p.issues.length) lines.push('');
+      lines.push('### 命中明细','');
       lines.push(
         '| 级别 | 文件、行、列 | 规则 | 检查项 | 处理建议 | 验证方式 |',
         '|---|---|---|---|---|---|',
       );
       for (const item of p.findings) lines.push(details(item));
+    } else if(p.coverage) {
+      lines.push(p.issues.length?'没有记录命中，检查未完成。':'本次已检查的文件中没有规则命中。','');
     }
   }
   if (review.length) {
@@ -200,6 +248,7 @@ function sarifRun(p, report) {
       scope: 'source', project: p.name, date: report.date, engine: report.engine,
       ruleset: report.ruleset, review: report.review,
       files: p.files, checked: p.checked, skipped: p.skipped, errorCount: p.errors,
+      ...(p.coverage?{coverage:p.coverage}:{}), ...(p.revision?{revision:p.revision}:{}),
     },
   };
 }

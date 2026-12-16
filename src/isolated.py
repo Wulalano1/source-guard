@@ -159,7 +159,8 @@ def check_sources(job):
         scanned = [handles[f] for f in document["paths"]["scanned"]]
         invalid = {handles[e['location']['path']] for e in document.get('errors', [])
                    if (e.get('location') or {}).get('path') in handles}
-        count = len(document.get("errors", [])) + len(document.get("skipped_rules") or [])
+        engine_errors = len(document.get("errors", []))
+        skipped_rules = len(document.get("skipped_rules") or [])
         events = []
         lines = {}
         for match in document["results"]:
@@ -178,7 +179,9 @@ def check_sources(job):
                 raise ValueError('Invalid column')
             prefix = source_line[:col-1].decode('utf-8')
             events.append([index, match['check_id'], line, 1+len(prefix.encode('utf-16-le'))//2])
-        return {"issues": events, "scanned": scanned, "invalid": sorted(invalid), "errors": count}
+        return {"issues": events, "scanned": scanned, "invalid": sorted(invalid),
+                "errors": engine_errors + skipped_rules, "engineErrors": engine_errors,
+                "skippedRules": skipped_rules}
     finally:
         cleanup(box)
 

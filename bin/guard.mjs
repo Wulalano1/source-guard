@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { writeFileSync,mkdirSync,mkdtempSync,rmSync } from 'node:fs';
+import { writeFileSync,mkdirSync,mkdtempSync,rmSync,readFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ROOT, LOCAL, date, CORE_VERSION, installEngine } from '../src/engine.mjs';
@@ -12,6 +12,7 @@ import { selectRules } from '../src/ruleset.mjs';
 import { sdkRules } from '../src/sdk.mjs';
 import { examples, verifyExamples } from '../src/fixture.mjs';
 import { coverage } from '../src/coverage.mjs';
+import { summarizeExternal, renderExternal } from '../src/external.mjs';
 
 const help=[
  'Source Guard · 本地源码检查',
@@ -26,6 +27,7 @@ const help=[
  '  scan [--security-only] --config <项目清单> [--fail-on never|error|warning]',
  '  --security-only  仅启用安全规则，跳过 JS/TS 质量检查。默认启用全部规则。',
  '  prioritize --input <Trivy JSON 或中文 CSV> [--out 目录]',
+ '  summarize --input <本地报告> [--out 目录]  只汇总 Psalm、PHPCS JSON 或 SARIF 2.1.0',
  '仅 update 和 watch 下载公开数据。仅支持 source 范围。'
 ].join('\n');
 const errors={
@@ -38,6 +40,7 @@ const errors={
  UPDATE_LOCKED:'已有更新在进行。若先前异常退出，请确认进程已结束再检查 .local/updating.lock。',
  PROJECT_LIST:'项目清单为空、重名或超出数量上限。',
  OFFLINE_ONLY:'更新命令不能接收项目和报告参数。',
+ INVALID_EXTERNAL_REPORT:'外部报告格式不受支持或统计不一致，需使用本地 UTF-8 JSON 或内嵌结果的 SARIF 2.1.0。',
  USAGE:'命令或参数无效，请执行 help。',
  DEMO_FAILED:'示例检查未通过，未确认当前引擎可用。'
 };
@@ -53,7 +56,7 @@ function message(error){
 function describeSnapshot(b,options){
   const {rules,mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules}=selectRules(b,options);
   const byLang=Object.fromEntries([...languages].map(l=>[l,rules.filter(r=>supports(r,l)).length+
-    (['javascript','typescript'].includes(l)?sdkRules.length:0)]));
+    (['javascript','typescript'].includes(l)?sdkRules.length+localQualityRules:0)]));
   return {version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,
     mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules,byLang,
     kev:{version:b.kev.version,date:b.kev.date,entries:b.kev.items.length},packs:b.packs,
@@ -71,7 +74,20 @@ function saveReport(result,out){
     ['report.json',JSON.stringify(result,null,2)]
   ])writeFileSync(path.join(dir,name),data,{flag:'wx',mode:0o600});
   console.log('报告目录 '+dir);
-  for(const p of result.projects)console.log(p.name+' · '+p.checked+'/'+p.files+' 个候选文件完成，'+p.findings.length+' 条命中，'+p.errors.length+' 项检查异常');
+  for(const p of result.projects)console.log(p.name+' · '+p.checked+'/'+p.files+' 个候选文件完成，按语言适用 '+p.coverage.applicable+'/'+result.ruleset.count+' 条规则，'+p.findings.length+' 条命中，'+p.errors.length+' 项检查异常');
+}
+// Failed preflight and isolation must never look like a zero-hit report.
+function saveFailure(error,out){
+  const code=String(error?.message);
+  const stage=['MISSING_SNAPSHOT','DAMAGED_SNAPSHOT','INVALID_SNAPSHOT','INCOMPATIBLE_SNAPSHOT'].includes(code)
+    ? '本地规则快照读取或校验失败'
+    : /^(?:SETUP_|ISOLATION_|ISOLATED_|NO_POLICY_INPUT)/.test(code)?'隔离引擎未能完成检查':null;
+  if(!stage)return;
+  const dir=prepareOutput(out);
+  const data={date:date(),complete:false,stage};
+  writeFileSync(path.join(dir,'failure.json'),JSON.stringify(data,null,2),{flag:'wx',mode:0o600});
+  writeFileSync(path.join(dir,'failure.md'),'# 检查中止\n\n'+stage+'。文件与规则统计不可用，无法判断命中数量。\n',{flag:'wx',mode:0o600});
+  console.error('失败记录 '+dir);
 }
 function projects(options){
   if(Boolean(options.root?.length)===Boolean(options.config))throw Error('USAGE');
@@ -100,7 +116,7 @@ async function main(){
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
   const allowed={setup:['python','engine'],update:[],watch:['hours'],status:['security-only'],doctor:[],rollback:[],
     coverage:['out','security-only'],scan:['scope','root','config','out','fail-on','security-only'],
-    demo:['out','security-only'],prioritize:['input','out']};
+    demo:['out','security-only'],prioritize:['input','out'],summarize:['input','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
   try{
@@ -130,15 +146,30 @@ async function main(){
     case 'demo':demo(opts.out,ruleOptions);return;
     case 'coverage':{
       const body=coverage(active(),ruleOptions);
+      const review=readFileSync(path.join(ROOT,'docs','OWASP-核对清单.md'),'utf8');
       const dest=path.join(prepareOutput(opts.out),'coverage.md');
+      writeFileSync(path.join(path.dirname(dest),'review.md'),review,{flag:'wx',mode:0o600});
       writeFileSync(dest,body,{flag:'wx',mode:0o600});
       console.log('覆盖清单 '+dest);return;
+    }
+    case 'summarize':{
+      if(!opts.input)throw Error('USAGE');
+      const summary=summarizeExternal(readLocal(opts.input,64*1024*1024));
+      const dir=prepareOutput(opts.out);
+      writeFileSync(path.join(dir,'summary.md'),renderExternal(summary),{flag:'wx',mode:0o600});
+      writeFileSync(path.join(dir,'summary.json'),JSON.stringify(summary,null,2),{flag:'wx',mode:0o600});
+      console.log('外部报告汇总 '+dir);
+      if(summary.incomplete)process.exitCode=2;
+      return;
     }
     case 'scan':{
       if(opts.scope&&opts.scope!=='source')throw Error('SCOPE_DISABLED');
       const gate=opts['fail-on']??'never';
       if(!['never','warning','error'].includes(gate))throw Error('USAGE');
-      const result=scan(projects(opts),ruleOptions);
+      const inputs=projects(opts);
+      let result;
+      try{result=scan(inputs,ruleOptions);}
+      catch(error){saveFailure(error,opts.out);throw error;}
       saveReport(result,opts.out);
       process.exitCode=exitStatus(result,gate);return;
     }

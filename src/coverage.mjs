@@ -2,9 +2,11 @@ import { languages, supports, describe, review } from './catalog.mjs';
 import { standards } from './standards.mjs';
 import { sdkRules } from './sdk.mjs';
 import { selectRules } from './ruleset.mjs';
+import { compareCatalog } from './baseline.mjs';
 
 export function coverage(b,options) {
-  const {rules,quality,mode,count,sourceRules,excludedRules,localPolicyRules}=selectRules(b,options);
+  const selection=selectRules(b,options);
+  const {rules,quality,mode,count,sourceRules,excludedRules,localPolicyRules}=selection;
   const counts=new Map();
   for (const row of [...rules.map(describe),...sdkRules]){
     if(!counts.has(row.category))counts.set(row.category,{count:0,ids:new Set()});
@@ -34,7 +36,16 @@ export function coverage(b,options) {
     const js=['javascript','typescript'].includes(lang);
     lines.push('| '+lang+' | '+(rules.filter(r=>supports(r,lang)).length+(js?sdkRules.length:0))+' | '+(js?quality.length:0)+' |');
   }
-  lines.push('','## 已加载的公开规则包','','| 来源 | 筛选后条数，含包间重复 | SHA-256 前 12 位 |','|---|---:|---|');
+  const baseline=compareCatalog(selection);
+  lines.push('','## 与 GitHub 社区规则目录的差异','',
+    '参考 [semgrep/semgrep-rules · '+baseline.commit.slice(0,12)+'](https://github.com/semgrep/semgrep-rules/tree/'+baseline.commit+')。只对比安全类的公开规则编号，排除团队规则和质量检查。','',
+    '| 语言 | 上游编号 | 与本地重合 | 上游未匹配 |',
+    '|---|---:|---:|---:|');
+  for(const c of baseline.languages)lines.push('| '+[c.language,c.upstream,c.overlap,c.unmatched].join(' | ')+' |');
+  lines.push('','上游未匹配包括更名、主动排除和未收录等情况，不计入已启用规则。编号一致也不保证规则内容一致。索引随工具版本固定，生成本报告无需联网。','',
+    '## 人工核对','',
+    '[OWASP 核对清单](./review.md) 收录 Web、服务端及移动应用的核对项。条款单独计数，不能作为自动检查结果。','',
+    '## 已加载的公开规则包','','| 来源 | 筛选后条数，含包间重复 | SHA-256 前 12 位 |','|---|---:|---|');
   for (const pack of b.packs)lines.push('| [p/'+pack.name+'](https://semgrep.dev/p/'+pack.name+') | '+pack.count+' | '+pack.sha256.slice(0,12)+' |');
   lines.push('', '## 团队规则','');
   for (const r of standards)lines.push('- '+r.id+'　'+r.message);

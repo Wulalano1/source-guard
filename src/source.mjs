@@ -5,10 +5,15 @@ import { extensions, describe, review, supports } from './catalog.mjs';
 import { inspectQuality } from './quality.mjs';
 import { standardAdvice } from './standards.mjs';
 import { selectRules } from './ruleset.mjs';
+import { newMetrics, exclude, candidate, recordEngine, finishMetrics } from './metrics.mjs';
+import { readRevision } from './revision.mjs';
+import pkg from '../package.json' with {type:'json'};
 
-const skipFolders=new Set(['node_modules','vendor','dist','build','target','coverage','out','pods',
-  'deriveddata','__pycache__','venv','third_party','generated','reports','fixtures','__fixtures__',
-  'test','tests','__tests__','__mocks__','e2e','androidtest','examples','__snapshots__']);
+const skipFolders=new Map(Object.entries({
+  dependency:['node_modules','vendor','pods','venv','third_party'],
+  build:['dist','build','target','coverage','out','deriveddata','__pycache__','generated','reports'],
+  test:['fixtures','__fixtures__','test','tests','__tests__','__mocks__','e2e','androidtest','examples','__snapshots__']
+}).flatMap(([reason,names])=>names.map(name=>[name,reason])));
 const maxFile=2*1024*1024, maxBatch=12*1024*1024;
 const badName=/[\p{Cc}\p{Cf}:\\]|(?:^|[._-])(?:credentials?|secrets?|private[-_]?key|passwords?|tokens?)(?:[._-]|$)/iu;
 const generated=/(?:\.d\.[cm]?ts|\.(?:spec|test|generated|min|bundle)\.[^.]+|\.g\.cs)$/i;
@@ -47,24 +52,31 @@ export function* sourceFiles(directory, stats) {
     catch {stats.errors.push('DIRECTORY_UNREADABLE');continue;}
     for(const item of entries){
       const n=item.name, sub=path.join(rel,n);
-      if(n.startsWith('.')||item.isSymbolicLink()||badName.test(n))continue;
+      const blocked=item.isSymbolicLink()?'link':n.startsWith('.')?'hidden':badName.test(n)?'sensitive':null;
+      if(blocked){exclude(stats,blocked,item);continue;}
       if(item.isDirectory()){
-        if(!skipFolders.has(n.toLowerCase()))pending.push(sub);
+        const reason=skipFolders.get(n.toLowerCase());
+        if(reason)exclude(stats,reason,item);
+        else pending.push(sub);
         continue;
       }
-      if(!item.isFile()||generated.test(n))continue;
+      if(!item.isFile()||generated.test(n)){exclude(stats,item.isFile()?'generated':'special',item);continue;}
       const ext=extension(n);
-      if(!Object.hasOwn(extensions,ext))continue;
+      if(!Object.hasOwn(extensions,ext)){exclude(stats,'unsupported',item,ext);continue;}
       stats.files++;
+      candidate(stats,ext);
       const full=path.join(canonical,sub);
       try {
         const real=fs.realpathSync.native(full), relative=path.relative(canonical,real);
         if(path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep))throw Error('OUT_OF_SCOPE');
         const buf=readLocal(full,maxFile);
-        if(buf.includes(0))throw Error('BINARY');
+        if(buf.includes(0)){stats.errors.push('FILE_BINARY');continue;}
         const content=new TextDecoder('utf-8',{fatal:true}).decode(buf);
         yield {relative:sub.split(path.sep).join('/'),content,ext,lang:extensions[ext]};
-      } catch {stats.errors.push('FILE_UNREADABLE_OR_TOO_LARGE');}
+      } catch (err) {
+        stats.errors.push(err?.message==='INVALID_LOCAL_FILE'?'FILE_TOO_LARGE':
+          err?.code==='ERR_ENCODING_INVALID_ENCODED_DATA'?'FILE_ENCODING':'FILE_UNREADABLE_OR_TOO_LARGE');
+      }
     }
   }
 }
@@ -91,8 +103,9 @@ function checkBatch(batch,p,{rules,quality},engine){
   }
   if(!enabled.length)return;
   const result=engine(batch,enabled);
+  recordEngine(p.coverage,result);
   const scanned=new Set(result.scanned);
-  if(result.errors)p.errors.push('POLICY_ENGINE_PARTIAL');
+  if(result.errors||result.engineErrors||result.skippedRules||result.invalid.length)p.errors.push('POLICY_ENGINE_PARTIAL');
   for(const i of result.invalid)bad.add(i);
   for(const [i,id,line,column] of result.issues) {
     if(!Number.isSafeInteger(i)||!batch[i]||!scanned.has(i)||!byId.has(id)||
@@ -105,13 +118,16 @@ function checkBatch(batch,p,{rules,quality},engine){
   }
   for (let i=0;i<batch.length;i++){
     if(!scanned.has(i))p.errors.push('POLICY_NOT_CHECKED');
-    else if(!bad.has(i))p.checked++;
+    else if(!bad.has(i)){
+      p.checked++;
+      p.coverage.types[batch[i].ext].checked++;
+    }
   }
 }
 
 export function checkProject({name,root},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
   if(typeof name!=='string'||!/^[\p{L}\p{N}_. -]{1,80}$/u.test(name))throw Error('PROJECT_NAME');
-  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[]};
+  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[],revision:readRevision(root),coverage:newMetrics()};
   let batch=[],bytes=0;
   const flush=()=>{
     if(batch.length)checkBatch(batch,p,selection,engine);
@@ -124,6 +140,7 @@ export function checkProject({name,root},snapshot,engine=inspectPolicy,selection
   }
   flush();
   p.skipped=p.files-p.checked;
+  finishMetrics(p,selection);
   p.findings.sort((a,b)=>a.path.localeCompare(b.path)||a.line-b.line||a.column-b.column||a.ruleId.localeCompare(b.ruleId));
   return p;
 }
@@ -131,7 +148,7 @@ export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
   if(!Array.isArray(projects)||!projects.length || projects.length>100 ||
     new Set(projects.map(p=>p.name)).size!==projects.length)throw Error('PROJECT_LIST');
   const selection=selectRules(snapshot,options);
-  return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard 0.1.0',
+  return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard '+pkg.version,
     ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',
       mode:selection.mode,count:selection.count},
     projects:projects.map(p=>checkProject(p,snapshot,engine,selection)),review};

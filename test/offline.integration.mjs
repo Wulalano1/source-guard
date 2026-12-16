@@ -27,8 +27,18 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   const config=join(home,'inputs.json');
   writeFileSync(config,JSON.stringify({projects:fixtures.map(([root])=>({name:root,root}))}));
   const out=join(home,'output');
+  // Keep network access unavailable on the Node side too. The native process
+  // separately runs inside the production zero-capability AppContainer.
+  const noNetwork=join(home,'no-network.cjs');
+  writeFileSync(noNetwork,`
+    const deny=()=>{process.exit(77)};
+    globalThis.fetch=deny;
+    require('node:net').Socket.prototype.connect=deny;
+    require('node:dgram').Socket.prototype.send=deny;
+    require('node:dns').lookup=deny;
+  `);
   function cli(...args) {
-    const r=spawnSync(process.execPath,['bin/guard.mjs',...args],{cwd:ROOT,windowsHide:true,encoding:'utf8',timeout:240000});
+    const r=spawnSync(process.execPath,['--require',noNetwork,'bin/guard.mjs',...args],{cwd:ROOT,windowsHide:true,encoding:'utf8',timeout:240000});
     assert.equal((r.stdout+r.stderr).includes(mark),false);
     return r;
   }
@@ -41,6 +51,14 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.equal(data.projects.length,3);
   for (const p of data.projects) {
     assert.equal(p.files,1);assert.equal(p.checked,1);assert.equal(p.errors.length,0);
+    assert.equal(p.coverage.languages.length,1);
+    assert.equal(p.coverage.languages[0].checked,1);
+    assert.equal(p.coverage.applicable,p.coverage.languages[0].applicable);
+    assert.equal(p.coverage.excluded.hidden.files,1);
+    assert.equal(p.coverage.engine.errors,0);
+    assert.equal(p.coverage.engine.skippedRules,0);
+    assert.equal(p.coverage.engine.batches,1);
+    assert.equal(p.revision.state,'unversioned');
     assert.ok(p.findings.length);
   }
   assert.ok(data.projects[1].findings.some(r=>r.ruleId==='team.PHP-REQUEST-LOG'));
@@ -66,8 +84,22 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
     data.projects[2].findings.filter(f=>!f.ruleId.startsWith('BUG-')));
   assert.match(contentsOf('report.md'),/仅安全规则/);
   const sarif=JSON.parse(contentsOf('report.sarif'));
+  const fromSarif=join(home,'summary');
+  const aggregated=cli('summarize','--input',join(selectedDir,'report.sarif'),'--out',fromSarif);
+  assert.equal(aggregated.status,0,aggregated.stderr);
+  const totals=JSON.parse(readFileSync(join(fromSarif,readdirSync(fromSarif)[0],'summary.json'),'utf8'));
+  assert.equal(totals.findings,security.projects[0].findings.length);
+  assert.equal(totals.incomplete,false);
   assert.equal(sarif.runs[0].properties.ruleset.mode,status.mode);
   assert.equal(sarif.runs[0].properties.ruleset.count,status.count);
+  assert.deepEqual(sarif.runs[0].properties.coverage,security.projects[0].coverage);
+  assert.equal(security.projects[0].coverage.applicable,status.byLang.typescript);
+  const checklist=join(home,'coverage');
+  const cr=cli('coverage','--security-only','--out',checklist);
+  assert.equal(cr.status,0,cr.stderr);
+  const destCoverage=join(checklist,readdirSync(checklist)[0]);
+  assert.match(readFileSync(join(destCoverage,'coverage.md'),'utf8'),/GitHub 社区规则目录/);
+  assert.match(readFileSync(join(destCoverage,'review.md'),'utf8'),/369 项人工核对/);
   for(const n of readdirSync(selectedDir)){
     const text=contentsOf(n);
     assert.ok(!text.includes('BUG-') && !text.includes(mark));
