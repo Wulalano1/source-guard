@@ -2,6 +2,8 @@
 
 Source Guard 在开发机上离线检查一个或多个本地源码目录，输出中文报告。各类服务共用同一套工具和报告格式。当前只提供 Windows x64 版。
 
+0.6.0 新增独立的 [业务安全单测](docs/业务安全单测.md)。用 16 个固定用例核对 OSS 对象写入、地址与跳转、私有资源权限。项目单测负责执行，Source Guard 根据记录核对结果。`scan` 不会自动执行项目测试，业务用例也不计入源码规则数。
+
 0.4.0 的仓库检查同时运行 Semgrep CE 和 Trivy。前者检查自研源码，后者检查依赖公告、配置风险和疑似凭据。两个引擎使用各自的本地数据，在同一份中文报告里分开计数。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
 
 从 0.3.x 升级时先运行一次 `node bin/guard.mjs update --trivy-only`，再用 `doctor` 离线自检。首次需要下载官方 Windows 版 Trivy、漏洞库和配置规则包。请给本机临时目录预留至少 4 GiB 空间。参见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。
@@ -36,6 +38,22 @@ node bin/guard.mjs demo --security-only
 `status` 中的 `version` 表示公开规则快照，`toolVersion` 表示工具版本。随工具分发的规则总数为 `localPolicyRules`，`localPolicyBreakdown` 列出其中的 MobSF 和团队规则。复核历史报告时应同时核对工具版本和快照。
 
 Markdown 报告标注“仅安全规则”或“全部规则”。JSON 的 `ruleset.mode` 和 SARIF 的 `runs[].properties.ruleset.mode` 分别用 `security-only` 或 `all` 表示选择，`count` 表示启用的规则总数。库调用可传 `scan(projects, { securityOnly: true })`。规则更新和 `doctor` 自检始终使用完整的对照样例。
+
+### 业务安全单测
+
+在已初始化的工具目录生成单测用例和中文预期清单。只需要其中一组时，加 `--suite oss`、`--suite url` 或 `--suite access`。
+
+```powershell
+node bin/guard.mjs business --init
+```
+
+生成的 `business.local.json` 里每条记录都处于未执行状态。项目单测用内存替身记录实际的访问、返回或写入，保留固定输入，把填好观察值的副本保存到本机。下面假设结果文件是工具目录的 `.local\observed.json`。
+
+```powershell
+node bin/guard.mjs business --input .\.local\observed.json
+```
+
+打开命令输出的 `business.md` 比较预期和实际。核对完整且符合预期返回 0，完整但有差异返回 1，缺项、未执行、异常或输入无效返回 2。未接单测时直接导入空模板会返回 2。用例接入和结果格式见[业务安全单测](docs/业务安全单测.md)。
 
 ### 新机器安装
 
@@ -242,7 +260,7 @@ python -I -B test/trivy_bridge_test.py
 npm run test:offline
 ```
 
-第一组测试只使用临时数据和模拟输入。第二组用本地引擎检查三个合成项目，核对输出脱敏、中文定位、阈值和 Trivy 结果整理。新增规则需保留应命中、正常和容易混淆的样例，涉及既有规则变化时应复核 [fixture.mjs](src/fixture.mjs) 的期望结果。避免仅为了通过测试而放宽判断。
+单元测试只使用临时数据和模拟输入。`npm run test:offline` 验证业务单测命令、文件输入限制和报告脱敏，并用本地引擎检查三个合成项目，核对中文定位、阈值和 Trivy 结果整理。新增规则需保留应命中、正常和容易混淆的样例，涉及既有规则变化时应复核 [fixture.mjs](src/fixture.mjs) 的期望结果。避免仅为了通过测试而放宽判断。
 
 Node 在本地读取所选源码，并用 TypeScript 解析 JS/TS。Python 桥接程序把当前批次复制到临时工作目录，验证 CE 文件摘要，在无网络能力的 Windows AppContainer 中运行原生引擎，结束后清理。报告保留项目名、文件相对路径及位置，不写入匹配源码、凭据值和原始诊断。请使用受信任的本地磁盘，并限制对工具目录、临时目录和报告的访问。
 

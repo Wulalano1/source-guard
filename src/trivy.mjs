@@ -7,7 +7,10 @@ import { localPath } from './source.mjs';
 
 export const TRIVY=path.join(LOCAL,'trivy');
 export const VERSION=pin.version;
-export const runTrivy=job=>runBridge(path.join(ROOT,'src','trivy_bridge.py'),job,540000);
+const localBridge=job=>runBridge(path.join(ROOT,'src','trivy_bridge.py'),job,540000);
+export const runTrivy=localBridge;
+// Only the Windows file reader runs for unit-test records. No scanner is started.
+export const readBusinessRecord=file=>localBridge({op:'record',path:localPath(file)}).record;
 export function requireLocal(paths,mode='root'){
   const r=runTrivy({op:'paths',mode,paths:paths.map(localPath)});
   if(!r?.local)throw Error('TRIVY_INPUT');
