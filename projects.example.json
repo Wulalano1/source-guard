@@ -1,7 +1,7 @@
 {
   "projects": [
-    { "name": "orders-api", "root": "../orders/api" },
-    { "name": "billing-api", "root": "../billing/api" },
-    { "name": "billing-worker", "root": "../billing/worker" }
+    { "name": "orders-api", "type": "backend", "root": "../orders/api" },
+    { "name": "billing-api", "type": "backend", "root": "../billing/api" },
+    { "name": "billing-worker", "type": "generic", "root": "../billing/worker" }
   ]
 }

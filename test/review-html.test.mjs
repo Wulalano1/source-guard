@@ -16,6 +16,9 @@ function sample(){
     ]};
 }
 const script=html=>html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const checklist={type:'pc',label:'PC 前端',source:'auto',items:[
+  {id:'PC-001',title:'展示权限',verify:'核对当前角色可见内容。',owner:'前端开发',status:'待核实'}
+]};
 
 test('offline HTML uses separate scales and repeatable print headers, with full local findings',()=>{
   const html=renderReviewHtml(sample());
@@ -32,6 +35,7 @@ test('offline HTML uses separate scales and repeatable print headers, with full 
 test('only escaped display fields enter markup, with no data in the static code or style',()=>{
   const input=sample(),attack='</script><img src=x onerror=bad()>';
   Object.assign(input.projects[0],{name:attack,complete:false,issues:[attack],stale:true});
+  input.projects[0].checklist={label:attack,items:[{id:attack,title:attack,verify:attack,owner:attack,status:attack,extra:'PRIVATE_MARKER'}]};
   const row=input.rows[1];
   Object.assign(row,{title:attack,project:attack,rule:attack,fix:attack,verify:attack,location:'C:\\PRIVATE_MARKER\\a.ts',
     raw:'PRIVATE_MARKER',secret:'PRIVATE_MARKER',match:'PRIVATE_MARKER',snippet:'PRIVATE_MARKER'});
@@ -46,13 +50,36 @@ test('only escaped display fields enter markup, with no data in the static code 
     assert.ok(html.includes("'sha256-"+createHash('sha256').update(value).digest('base64')+"'"));
 });
 
+test('manual checklists are visible without findings and never counted as scan rows',()=>{
+  const model=sample();
+  assert.doesNotMatch(renderReviewHtml(model),/id="checklists"|id="to-checklists"/);
+  model.projects[0].checklist=checklist;
+  model.projects[1].checklist={label:'通用',source:'fallback',items:checklist.items};
+  const mixed=renderReviewHtml(model);
+  assert.equal((mixed.match(/class="entry"/g)??[]).length,4);
+  assert.match(mixed,/全部记录 <b>4<\/b>/);
+  const manual=mixed.split('<section id="checklists"')[1].split('</section>')[0];
+  assert.doesNotMatch(manual,/data-rank|data-idx|data-filter|class="entry"/);
+  for(const value of ['业务风险核对清单','不计入扫描命中数','服务一','服务二','PC 前端','未识别项目类型',...Object.values(checklist.items[0])])
+    assert.ok(manual.includes(value),value);
+  model.rows=[];
+  const empty=renderReviewHtml(model);
+  assert.match(empty,/本次检查未记录命中/);
+  assert.match(empty,/href="#checklists"/);
+  assert.match(empty,/核对当前角色可见内容/);
+  assert.doesNotMatch(empty,/class="entry"/);
+});
+
 // Minimal in-memory DOM for verifying the exact embedded script without a web server.
 test('default filters, search, project selection, reset, details and printing operate locally',()=>{
   const model=sample();
+  model.projects[0].checklist=checklist;
   const element=()=>({dataset:{},attrs:{},addEventListener(event,fn){this[event]=fn;},
     setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k];},value:'',counter:{},
     querySelector(){return this.counter;}});
-  const ids=Object.fromEntries(['tables','search','project','reset','empty','current','print'].map(id=>[id,element()]));
+  const ids=Object.fromEntries(['tables','search','project','reset','empty','current','print','checklists','to-checklists'].map(id=>[id,element()]));
+  const manual={dataset:{project:'服务一'}};
+  ids.checklists.querySelectorAll=()=>[manual];
   const buttons=['priority','all','critical','error','source','risk'].map(filter=>({
     ...element(),dataset:{filter},firstChild:{textContent:filter}
   }));
@@ -71,10 +98,13 @@ test('default filters, search, project selection, reset, details and printing op
   ids.search.value='错误';
   ids.search.input();
   assert.deepEqual(active(),['error']);
+  assert.equal(manual.hidden,false);
   ids.project.value='服务二';
   ids.project.change();
   assert.equal(ids.empty.hidden,false);
+  assert.ok(manual.hidden&&ids.checklists.hidden&&ids['to-checklists'].hidden);
   ids.reset.click();
+  assert.ok(!manual.hidden&&!ids.checklists.hidden&&!ids['to-checklists'].hidden);
   assert.deepEqual(active(),['critical','high']);
   ids.search.value='#004';
   ids.search.input();

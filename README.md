@@ -2,9 +2,9 @@
 
 Source Guard 在开发机上离线检查一个或多个本地源码目录，输出中文报告。各类服务共用同一套工具和报告格式。当前只提供 Windows x64 版。
 
-0.6.0 新增独立的 [业务安全单测](docs/业务安全单测.md)。用 16 个固定用例核对 OSS 对象写入、地址与跳转、私有资源权限。项目单测负责执行，Source Guard 根据记录核对结果。`scan` 不会自动执行项目测试，业务用例也不计入源码规则数。
+0.7.0 将原来的 16 项业务单测改为[按项目类型生成的风险核对清单](#业务风险核对清单)。报告单独列出需要开发人员确认的事项。各项目自行编写和执行测试，Source Guard 不运行项目代码，也不再导入业务单测记录。
 
-0.4.0 的仓库检查同时运行 Semgrep CE 和 Trivy。前者检查自研源码，后者检查依赖公告、配置风险和疑似凭据。两个引擎使用各自的本地数据，在同一份中文报告里分开计数。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
+仓库检查同时运行 Semgrep CE 和 Trivy。前者检查自研源码，后者检查依赖公告、配置风险和疑似凭据。两个引擎使用各自的本地数据，在同一份中文报告里分开计数。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
 
 从 0.3.x 升级时先运行一次 `node bin/guard.mjs update --trivy-only`，再用 `doctor` 离线自检。首次需要下载官方 Windows 版 Trivy、漏洞库和配置规则包。请给本机临时目录预留至少 4 GiB 空间。参见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。
 
@@ -33,27 +33,35 @@ node bin/guard.mjs coverage --security-only
 node bin/guard.mjs demo --security-only
 ```
 
-仅安全模式跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查继续使用本地语法解析器，解析失败会标记为检查不完整。0.5.0 配合快照 `55e1f51bcd411bfd` 启用 947 条源码安全规则，其中 Registry 821 条、社区补充 98 条、MobSF 9 条、团队规则 19 条。Trivy 的漏洞公告单独统计。具体见[本次增补及适用边界](docs/专项安全规则.md)。
+仅安全模式跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查继续使用本地语法解析器，解析失败会标记为检查不完整。0.7.0 配合快照 `55e1f51bcd411bfd` 启用 947 条源码安全规则，其中 Registry 821 条、社区补充 98 条、MobSF 9 条、团队规则 19 条。Trivy 的漏洞公告单独统计。具体见[本次增补及适用边界](docs/专项安全规则.md)。
 
 `status` 中的 `version` 表示公开规则快照，`toolVersion` 表示工具版本。随工具分发的规则总数为 `localPolicyRules`，`localPolicyBreakdown` 列出其中的 MobSF 和团队规则。复核历史报告时应同时核对工具版本和快照。
 
 Markdown 报告标注“仅安全规则”或“全部规则”。JSON 的 `ruleset.mode` 和 SARIF 的 `runs[].properties.ruleset.mode` 分别用 `security-only` 或 `all` 表示选择，`count` 表示启用的规则总数。库调用可传 `scan(projects, { securityOnly: true })`。规则更新和 `doctor` 自检始终使用完整的对照样例。
 
-### 业务安全单测
+### 业务风险核对清单
 
-在已初始化的工具目录生成单测用例和中文预期清单。只需要其中一组时，加 `--suite oss`、`--suite url` 或 `--suite access`。
-
-```powershell
-node bin/guard.mjs business --init
-```
-
-生成的 `business.local.json` 里每条记录都处于未执行状态。项目单测用内存替身记录实际的访问、返回或写入，保留固定输入，把填好观察值的副本保存到本机。下面假设结果文件是工具目录的 `.local\observed.json`。
+`scan` 会按项目生成清单。只需要分发核对表时，在工具目录运行下面的命令。它只使用本地项目配置，不打开业务目录，不启动扫描引擎，也不联网。
 
 ```powershell
-node bin/guard.mjs business --input .\.local\observed.json
+node bin/guard.mjs checklist --config .\projects.local.json
 ```
 
-打开命令输出的 `business.md` 比较预期和实际。核对完整且符合预期返回 0，完整但有差异返回 1，缺项、未执行、异常或输入无效返回 2。未接单测时直接导入空模板会返回 2。用例接入和结果格式见[业务安全单测](docs/业务安全单测.md)。
+单独生成 PDA 模板可用 `node bin/guard.mjs checklist --type pda`。两种方式都可以加 `--out <目录>`，每次写入新的子目录。默认在 `reports` 下生成 `checklist.md` 和 `checklist.json`。本地已安装 `python-docx` 时还会生成可编辑的 `checklist.docx`。
+
+| 项目类型 | 核对内容 | 项数 |
+|---|---|---:|
+| `pc` | 页面渲染、浏览器会话、跳转与导出权限等 | 17 |
+| `pda` | 设备权限、本地存储、离线同步、WebView 和应用更新等 | 18 |
+| `backend` | 对象存储授权、租户隔离、接口权限、输入与文件处理等 | 27 |
+| `fullstack` | 合并 PC 和后端清单，相同编号只显示一次 | 30 |
+| `generic` | 仅列各类项目共有的敏感信息、依赖与发布、运行配置、异常与重试 | 4 |
+
+原有 16 个场景改用清单编号。OSS 对象写入共 5 项（`OSS-001` 至 `OSS-005`），地址与跳转共 5 项（`URL-001` 至 `URL-005`），资源权限共 6 项（`AUTH-001` 至 `AUTH-006`）。每个项目只列适用的条目。开发人员按分工在清单副本里填写负责人、核对结论和验证依据，按需在业务仓库补充测试。初始状态为“待核实”，可改为“已确认风险”“已修复”“验证通过”或“不适用”。重新生成时不会继承上次手填的状态。
+
+扫描报告的 Markdown、HTML 和 Word 将核对清单与实际命中分开。JSON 将清单存入 `projects[].checklist`，与 `findings` 分开。清单不写入 SARIF 结果，不计入规则数、漏洞数或退出码判断。历史报告缺少清单时不会补填。
+
+升级后使用 `checklist` 替代旧的 `business` 命令。SDK 可用 `projectChecklist({type:'pda'})` 获取清单，原有的 `businessTemplate` 和 `evaluateBusiness` 已移除。
 
 ### 新机器安装
 
@@ -70,7 +78,9 @@ node bin/guard.mjs doctor
 
 ### 接入代码库
 
-在本地清单 `projects.local.json` 中，每个项目只填两个字段。用 `name` 指定报告里显示的名称，用 `root` 指定仓库或服务的本地目录。相对路径从清单所在文件夹算起。新增服务只需追加一行，无需修改工具或业务仓库。清单已被 Git 忽略。
+在 `projects.local.json` 中用 `name` 指定报告里的名称，用 `root` 指定本地项目目录。相对路径从配置文件所在文件夹算起。建议为每个项目填写 `type`，例如 `"type": "backend"`。新增服务只需追加一项，配置文件已被 Git 忽略。
+
+未填 `type` 时按项目名推断。常见的 `frontend`、`mobile`、`backend` 分别对应 PC、PDA、后端。无法判断时使用通用清单。直接用 `scan --root` 时按目录名推断，也可以用 `--type` 为这批目录指定同一类型。使用 `--config` 时请逐项目填写类型。类型只影响核对清单，不影响扫描规则选择。
 
 [示例清单](projects.example.json) 中，订单和账单服务的目录都叫 `api`，分别用 `orders-api` 和 `billing-api` 区分。去掉首尾空格后，名称在同一批内须唯一。每批可列 1 至 100 个项目，更多项目可以分批处理。同一批中尽量避免同时列出父目录和子目录，以免重复计数。
 
@@ -102,7 +112,7 @@ node bin/guard.mjs coverage --security-only --composer ".\service\composer.lock"
 
 普通源码报告遇到 PHP 文件时也会附上这份统计。项目内只有一份可用锁文件、且所有候选 PHP 文件都在它所在的目录树下时才关联依赖。多服务仓库可以逐个传入锁文件核对。缺少依据时框架规则标为待确认。JSON 和 SARIF 的 `coverage.phpScope` 分别给出安全规则总计和其中的 GitHub 补充数量。
 
-例如，生产依赖包含 Slim 4、Slim PSR-7 和独立的 Eloquent，未安装阿里云 PHP OSS SDK 及其他目标框架时，0.5.0 配合上述快照的 67 条 PHP 规则中，有 38 条通用、2 条匹配 Slim 依赖、2 条取决于 Eloquent 写法、25 条未见对应依赖。依赖统计只用来解释适用条件，不会关闭任何规则。
+例如，生产依赖包含 Slim 4、Slim PSR-7 和独立的 Eloquent，未安装阿里云 PHP OSS SDK 及其他目标框架时，0.7.0 配合上述快照的 67 条 PHP 规则中，有 38 条通用、2 条匹配 Slim 依赖、2 条取决于 Eloquent 写法、25 条未见对应依赖。依赖统计只用来解释适用条件，不会关闭任何规则。
 
 ## 结果怎么判断
 
@@ -117,7 +127,8 @@ Word 表按项目分节。Trivy 结果按危急、高危、中危、低危、未
 | `report.docx` | 可编辑的 Word 审查表，首页先列风险分布和危急项，按组件归并依赖公告 |
 | `report.html` | 可筛选的单文件离线明细，支持项目筛选、按编号搜索、展开复核建议和打印 |
 | `report.md` | 逐项目列出候选文件数、检查异常、命中位置、规则编号、处理建议和验证方式 |
-| `report.json` | 结构化结果，含项目名、相对路径和错误码，便于内部处理 |
+| `report.json` | 结构化结果，含项目名、相对路径、错误码和独立的风险清单 |
+| `checklist.md`、`checklist.json`、`checklist.docx` | 用 `checklist` 单独生成的人工核对表，Word 输出取决于本地环境 |
 | `report.sarif` | SARIF 2.1.0 格式，供本地编辑器查看。每个项目单独一组，列号使用 UTF-16 |
 | `coverage.md` | 由 `coverage` 生成，列出类别、语言、来源和 GitHub 社区目录重合数 |
 | `php-scope.md`、`php-scope.json` | 指定 `coverage --composer` 后生成，逐条列出 PHP 安全规则的来源、规则组和适用条件 |
@@ -166,7 +177,7 @@ JSON 的 `projects[].revision`、`projects[].coverage` 与 SARIF 的 `runs[].pro
 - 默认排除隐藏目录和文件、链接、依赖、构建产物、常见测试目录、指定生成文件名和疑似凭据文件名。这些文件不计入候选数。检查针对工作目录，也包含符合条件的未跟踪源码，不读 Git 历史。排除逻辑见 [source.mjs](src/source.mjs)。
 - 超过 2 MiB、不是有效 UTF-8 的候选文件、引擎漏扫或解析失败会影响结果完整性。检查异常不能按零命中处理。
 - 本版只启用 `providers.source`。`providers.server.enabled` 为 `false`，指定 `--scope server` 会被拒绝。未启用主机、端口、API、云端策略、镜像或运行时检查。
-- 业务越权、幂等、并发、数据隔离和状态迁移需要角色及数据归属明确的单元测试。报告末尾的人工核对项不计入命中。
+- 业务越权、幂等、并发、数据隔离和状态迁移由项目开发人员结合角色及数据归属复核，按需补充单元测试、集成测试或端到端测试。
 
 ## 更新和回退
 
@@ -257,10 +268,11 @@ process.exitCode = exitStatus(result, 'never')
 npm test
 python -I -B test/trivy_input_test.py
 python -I -B test/trivy_bridge_test.py
+python -I -B test/review_checklist_test.py
 npm run test:offline
 ```
 
-单元测试只使用临时数据和模拟输入。`npm run test:offline` 验证业务单测命令、文件输入限制和报告脱敏，并用本地引擎检查三个合成项目，核对中文定位、阈值和 Trivy 结果整理。新增规则需保留应命中、正常和容易混淆的样例，涉及既有规则变化时应复核 [fixture.mjs](src/fixture.mjs) 的期望结果。避免仅为了通过测试而放宽判断。
+单元测试只使用临时数据和模拟输入。`npm run test:offline` 验证清单独立生成、类型筛选和报告脱敏，并用本地引擎检查三个合成项目，核对中文定位、阈值和 Trivy 结果整理。新增规则需保留应命中、正常和容易混淆的样例，涉及既有规则变化时应复核 [fixture.mjs](src/fixture.mjs) 的期望结果。避免仅为了通过测试而放宽判断。
 
 Node 在本地读取所选源码，并用 TypeScript 解析 JS/TS。Python 桥接程序把当前批次复制到临时工作目录，验证 CE 文件摘要，在无网络能力的 Windows AppContainer 中运行原生引擎，结束后清理。报告保留项目名、文件相对路径及位置，不写入匹配源码、凭据值和原始诊断。请使用受信任的本地磁盘，并限制对工具目录、临时目录和报告的访问。
 

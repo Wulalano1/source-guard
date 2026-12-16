@@ -20,4 +20,4 @@ export {exitStatus} from './source.mjs';
 export {renderMarkdown,renderSarif} from './report.mjs';
 export {prioritize} from './advisories.mjs';
 export {summarizeExternal,renderExternal} from './external.mjs';
-export {businessTemplate,evaluateBusiness} from './business.mjs';
+export {projectChecklist,projectTypes} from './checklist.mjs';

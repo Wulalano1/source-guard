@@ -1,7 +1,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { inspectPolicy, hash, date, CORE_VERSION } from './engine.mjs';
-import { extensions, describe, review, supports } from './catalog.mjs';
+import { extensions, describe, supports } from './catalog.mjs';
+import {projectChecklist,validateProjectType} from './checklist.mjs';
 import { inspectQuality } from './quality.mjs';
 import { standardAdvice } from './standards.mjs';
 import { selectRules } from './ruleset.mjs';
@@ -180,10 +181,12 @@ export function validateProjectList(projects) {
   if(!Array.isArray(projects)||!projects.length||projects.length>100)throw Error('PROJECT_LIST');
   const names=new Set(projects.map(p=>projectName(p?.name)));
   if(names.size!==projects.length)throw Error('PROJECT_LIST');
+  for(const p of projects)validateProjectType(p.type);
 }
-export function checkProject({name,root},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
+export function checkProject({name,root,type},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
   name=projectName(name);
-  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[],revision:readRevision(root),coverage:newMetrics()};
+  const p={name,files:0,checked:0,skipped:0,errors:[],findings:[],revision:readRevision(root),coverage:newMetrics(),
+    checklist:projectChecklist({name,type})};
   let batch=[],bytes=0;
   const flush=()=>{
     if(batch.length)checkBatch(batch,p,selection,engine);
@@ -209,7 +212,7 @@ export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
   return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard '+pkg.version,
     ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',
       mode:selection.mode,count:selection.count,registryDate:snapshot.registryDate??null,community:communitySummary(snapshot)},
-    projects:projects.map(p=>checkProject(p,snapshot,engine,selection)),review};
+    projects:projects.map(p=>checkProject(p,snapshot,engine,selection))};
 }
 export function exitStatus(report,gate='never') {
   if(!['never','warning','error'].includes(gate))throw Error('BAD_GATE');

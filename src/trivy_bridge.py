@@ -173,23 +173,6 @@ def check(job):
         if box is not None:
             cleanup(box)
 
-def read_record(job):
-    # Use the same pinned local handles for validation and reading. Never
-    # reopen the supplied path in Node or forward a parser diagnostic.
-    from contextlib import ExitStack
-    from trivy_input import _pin_tree, _unsafe_name, _read_text
-    def unique(pairs):
-        obj = dict(pairs)
-        require(len(obj) == len(pairs))
-        return obj
-    path = Path(job['path'])
-    require(path.suffix.lower() == '.json' and not _unsafe_name(path.name))
-    with ExitStack() as stack:
-        _pin_tree(path.parent, stack)
-        raw = _read_text(path, 64 * 1024)
-    require(raw is not None)
-    return {'record': json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)}
-
 def paths(job):
     from trivy_input import validate_root
     for value in job['paths']:
@@ -218,10 +201,7 @@ def paths(job):
 if __name__=='__main__':
     try:
         job=json.load(sys.stdin.buffer)
-        if job.get('op')=='record':
-            result=read_record(job)
-        else:
-            result=install() if job.get('op')=='install' else paths(job) if job.get('op')=='paths' else check(job)
+        result=install() if job.get('op')=='install' else paths(job) if job.get('op')=='paths' else check(job)
         print(json.dumps(result,ensure_ascii=True))
     except Exception:
         print('{"error":"TRIVY_ISOLATION"}')

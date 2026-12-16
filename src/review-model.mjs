@@ -21,7 +21,7 @@ export function reviewModel(input){
     const t=p.trivy;
     headers.push({name:p.name,commit:p.revision?.commit?.slice(0,12)??'',branch:p.revision?.branch??'',
       complete:!p.issues.length,stale:!!t?.database.stale,issues:p.issues,engine:t?.engine??'',
-      dbDate:t?.database.updated??'',checked:p.checked,files:p.files,hasTrivy:!!t});
+      dbDate:t?.database.updated??'',checked:p.checked,files:p.files,hasTrivy:!!t,checklist:p.checklist});
     for(const r of t?.findings??[]){
       const rank=r.severity.toLowerCase();
       const [fix,verify]=advice(r);

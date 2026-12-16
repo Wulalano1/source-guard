@@ -1,5 +1,6 @@
 import {errorLabels, exclusionLabels, safeMetrics, safeRevision} from './metrics.mjs';
 import {renderPhpScope} from './php-scope.mjs';
+import {safeChecklist,checklistStatuses} from './checklist.mjs';
 import {extensions,languages as knownLanguages} from './catalog.mjs';
 import {normalizeTrivy,trivyDetails,addTrivySarif} from './trivy-report.mjs';
 
@@ -80,7 +81,7 @@ function project(raw, activeRules) {
     issues.push('统计信息缺失或不一致，请核对检查范围');
   }
   return { name, files, checked, skipped, errors, findings, totals, issues, trivy,
-    coverage:safeMetrics(raw?.coverage), revision:safeRevision(raw?.revision) };
+    coverage:safeMetrics(raw?.coverage), revision:safeRevision(raw?.revision), checklist:safeChecklist(raw?.checklist) };
 }
 
 export function normalize(report) {
@@ -165,6 +166,22 @@ function scopeDetails(lines,p) {
   lines.push('','每条规则只计入一个主类别。适用数量按语言估算，无法证明每条规则执行成功，也不能换算为漏洞检出率。','');
 }
 
+export function renderChecklists(projects,standalone=false) {
+  const lists=projects.filter(p=>p.checklist?.items.length);
+  if(!lists.length)return '';
+  const lines=[(standalone?'#':'##')+' 业务风险核对清单','',
+    standalone?'仅根据项目类型整理，未读取业务源码或运行扫描。':'以下事项由开发人员结合业务核实，不计入扫描命中数或发布检查。',
+    '生成时统一标为“待核实”。请在工作副本中记录核对结果，状态可选 '+checklistStatuses.join('、')+'。',''];
+  for(const {name,checklist:c} of lists){
+    const source=({config:'已指定',auto:'根据名称推断',fallback:'类型待确认，仅列通用项'})[c.source];
+    lines.push((standalone?'## ':'### ')+md(name),'',c.label+'（'+source+'），共 '+c.items.length+' 项。','',
+      '| 编号 | 风险类型 | 核对内容 | 责任方 | 状态 |','|---|---|---|---|---|');
+    for(const r of c.items)lines.push('| '+[r.id,r.title,r.verify,r.owner,r.status].map(md).join(' | ')+' |');
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
 export function renderMarkdown(report) {
   const { date, engine, ruleset, projects, review } = normalize(report);
   const incomplete = projects.filter(p => p.issues.length).length;
@@ -231,7 +248,9 @@ export function renderMarkdown(report) {
       lines.push(p.issues.length?'没有记录命中，检查未完成。':'本次已检查的文件中没有规则命中。','');
     }
   }
-  if (review.length) {
+  const checklist=renderChecklists(projects);
+  if(checklist)lines.push('',checklist);
+  else if (review.length) {
     lines.push('', '## 需人工确认的业务场景', '', '以下检查建议不计入规则命中数。', '');
     for (const item of review) lines.push(`- **${md(item.title)}**　${md(item.verify)}`);
   }

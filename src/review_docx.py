@@ -9,7 +9,7 @@ from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt, Inches, RGBColor
+from docx.shared import Pt, Inches, Mm, RGBColor
 
 INK='192C40'
 NAVY='294960'
@@ -45,7 +45,7 @@ def words(para,value,size=11,color=INK,bold=False):
     return run
 
 
-def init_doc():
+def init_doc(document_title='安全审查表'):
     doc=Document()
     section=doc.sections[0]
     section.page_width=Inches(8.5)
@@ -63,10 +63,10 @@ def init_doc():
             border.getparent().remove(border)
     footer=section.footer.paragraphs[0]
     footer.alignment=Align.CENTER
-    words(footer,'Source Guard    安全审查表      ',9,MUTED)
+    words(footer,'Source Guard    '+document_title+'      ',9,MUTED)
     footer._p.append(element('fldSimple',instr='PAGE'))
     doc.core_properties.author='Source Guard'
-    doc.core_properties.title='安全审查表'
+    doc.core_properties.title=document_title
     doc.core_properties.comments=''
     return doc
 
@@ -75,6 +75,7 @@ def note(doc,text,*,strong=False):
     p=doc.add_paragraph()
     p.paragraph_format.space_before=Pt(5)
     words(p,text,11 if strong else 10,INK if strong else MUTED,strong)
+    return p
 
 
 def title(doc,text,*,page=False,first=False):
@@ -86,7 +87,7 @@ def title(doc,text,*,page=False,first=False):
     words(p,text,18 if first else 15,'000000',True)
 
 
-def table(doc,headers,values,widths,*,nums=(),emph=(),pad=62,size=10.5):
+def table(doc,headers,values,widths,*,nums=(),emph=(),pad=62,size=10.5,line_height=None):
     """Use real column widths, repeating headers and unsplit short rows."""
     if not values:
         return
@@ -118,7 +119,7 @@ def table(doc,headers,values,widths,*,nums=(),emph=(),pad=62,size=10.5):
             p.alignment=Align.RIGHT if k in nums else Align.LEFT
             pf=p.paragraph_format
             pf.space_before=pf.space_after=Pt(0)
-            pf.line_spacing=1.06
+            pf.line_spacing=Pt(line_height) if line_height else 1.06
             pf.keep_with_next=n==0
             fill=NAVY if not n else ('F3F6F9' if n%2==0 else 'FFFFFF')
             color=COLOR.get(value,INK)
@@ -264,12 +265,40 @@ def sources(doc,src,*,page):
     note(doc,'同一条规则可能在多处命中。请逐处确认触发条件、现有保护措施和实际影响。')
 
 
+def checklist(doc,project,*,page=False,standalone=False):
+    review=project.get('checklist')
+    if not review or not review.get('items'):
+        return
+    items=review['items']
+    title(doc,'业务风险核对清单',page=page,first=standalone)
+    source={'config':'已指定类型','auto':'根据名称推断','fallback':'类型待确认'}.get(review.get('source'),'')
+    info='    '.join(filter(None,[project['name'],review['label'],source]))
+    if standalone:
+        info+='      负责人 __________    验证记录 __________'
+    note(doc,info).paragraph_format.keep_with_next=True
+    detail='以下 '+str(len(items))+' 项由责任方结合业务核实，'+('生成时未运行扫描。' if standalone else '不计入扫描命中数。')
+    note(doc,detail).paragraph_format.keep_with_next=True
+    data=[[r['id'],r['title'],r['verify'],r['owner'],r['status']] for r in items]
+    column='核对内容（'+project['name']+'）' if standalone else '核对内容'
+    table(doc,['编号','风险类型',column,'责任方','状态'],data,[64,81,206,61,56],pad=50,size=10,line_height=13.5)
+
+
 def build(m):
-    doc=init_doc()
-    by_project=groups(m['rows'],'project')
+    standalone=m.get('checklistOnly',False)
+    document_title='业务风险核对清单' if standalone else '安全审查表'
+    doc=init_doc(document_title)
+    if standalone:
+        section=doc.sections[0]
+        section.page_width,section.page_height=Mm(210),Mm(297)
+        section.left_margin=section.right_margin=(section.page_width-Pt(468))//2
+        section.top_margin=section.bottom_margin=Mm(18)
+    by_project=None if standalone else groups(m['rows'],'project')
     for n,p in enumerate(m['projects']):
         if n:
             doc.add_page_break()
+        if standalone:
+            checklist(doc,p,standalone=True)
+            continue
         metadata(doc,m,p)
         all_rows=by_project[p['name'],]
         tri=[r for r in all_rows if r['source']=='Trivy']
@@ -283,9 +312,10 @@ def build(m):
         sources(doc,src,page=bool(tri and (long or len(src)>15)))
         note(doc,'    '.join(filter(None,[m['engine'],'Trivy '+p['engine'] if p['engine'] else '',
                                          '规则快照 '+m['version']])))
+        checklist(doc,p,page=bool(all_rows))
     if not m['projects']:
-        title(doc,'安全审查表',first=True)
-        note(doc,'未提供项目检查结果，无法判断覆盖范围。')
+        title(doc,document_title,first=True)
+        note(doc,'未提供项目。' if standalone else '未提供项目检查结果，无法判断覆盖范围。')
     stream=BytesIO()
     doc.save(stream)
     return stream.getvalue()

@@ -38,7 +38,7 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
     {name:'slim/slim',version:'4.15.2',dist:{url:mark}},
     {name:'illuminate/database',version:'v11.51.0'},{name:'example/'+mark,version:'dev-main'}
   ]}));
-  writeFileSync(config,JSON.stringify({projects:fixtures.map(([root])=>({name:root,root}))}));
+  writeFileSync(config,JSON.stringify({projects:fixtures.map(([root],i)=>({name:root,root,type:['pc','backend','pda'][i]}))}));
   const out=join(home,'output');
   // Keep network access unavailable on the Node side too. The native process
   // separately runs inside the production zero-capability AppContainer.
@@ -64,6 +64,9 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   }))));
   const reviewPage=readFileSync(join(dest,'report.html'),'utf8');
   assert.match(reviewPage,/安全审查清单/);
+  assert.match(reviewPage,/业务风险核对清单/);
+  assert.deepEqual(data.projects.map(p=>p.checklist.type),['pc','backend','pda']);
+  assert.ok(data.projects.every(p=>p.checklist.items.every(item=>item.status==='待核实')));
   assert.match(reviewPage,/connect-src 'none'/);
   const contents=readdirSync(dest).map(k=>readFileSync(join(dest,k),'utf8')).join('\n');
   assert.ok(!contents.includes(mark)&&!contents.includes('req.headers')&&!contents.includes('$_POST')&&!contents.includes('storage.invalid'));
@@ -71,6 +74,8 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.ok(data.projects[1].trivy.findings.some(r=>r.kind==='misconfiguration'&&r.path==='Dockerfile'));
   const combined=JSON.parse(readFileSync(join(dest,'report.sarif'),'utf8')).runs[1];
   assert.ok(combined.results.some(r=>r.properties?.engine==='Trivy'));
+  assert.equal(combined.results.length,data.projects[1].trivy.findings.length+data.projects[1].findings.length);
+  assert.doesNotMatch(JSON.stringify(combined),/OSS-001|AUTH-003|待核实/);
   assert.ok(combined.invocations[0].executionSuccessful);
   assert.equal(data.projects[1].trivy.database.digest,combined.properties.trivy.database.digest);
   assert.equal(data.projects.length,3);
@@ -103,7 +108,7 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.equal(status.count,status.sourceRules+status.localPolicyRules);
   assert.ok(status.count<data.ruleset.count);
   const filtered=join(home,'filtered');
-  const selected=cli('scan','--root',join(home,'app'),'--out',filtered,'--security-only','--fail-on','warning');
+  const selected=cli('scan','--root',join(home,'app'),'--type','pda','--out',filtered,'--security-only','--fail-on','warning');
   assert.equal(selected.status,1,selected.stderr);
   const selectedDir=join(filtered,readdirSync(filtered)[0]);
   const contentsOf=name=>readFileSync(join(selectedDir,name),'utf8');
@@ -113,8 +118,9 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.deepEqual(security.projects[0].findings,
     data.projects[2].findings.filter(f=>!f.ruleId.startsWith('BUG-')));
   assert.match(contentsOf('report.md'),/仅安全规则/);
-  assert.match(contentsOf('report.md'),/OSS 对象路径和授权/);
-  assert.match(contentsOf('report.md'),/下载地址和跳转/);
+  assert.deepEqual(security.projects[0].checklist,data.projects[2].checklist);
+  assert.match(contentsOf('report.md'),/业务风险核对清单[\s\S]+OSS-001[\s\S]+URL-005[\s\S]+PDA-001/);
+  assert.doesNotMatch(contentsOf('report.md'),/PC-001|API-001/);
   assert.ok(!contentsOf('report.md').includes('storage.invalid'));
   const sarif=JSON.parse(contentsOf('report.sarif'));
   const fromSarif=join(home,'summary');

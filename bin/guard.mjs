@@ -17,10 +17,11 @@ import { coverage } from '../src/coverage.mjs';
 import { summarizeExternal, renderExternal } from '../src/external.mjs';
 import { communitySummary } from '../src/community.mjs';
 import { phpScope, renderPhpDetails } from '../src/php-scope.mjs';
-import { trivyStatus, trivyPointer, verifyTrivy, requireLocal, readBusinessRecord } from '../src/trivy.mjs';
+import { trivyStatus, trivyPointer, verifyTrivy, requireLocal } from '../src/trivy.mjs';
 import { refreshTrivy, rollbackTrivy } from '../src/trivy-update.mjs';
-import { writeReviews } from '../src/review-files.mjs';
-import { businessTemplate, evaluateBusiness, renderBusiness } from '../src/business.mjs';
+import { writeReviews,renderReviewWord } from '../src/review-files.mjs';
+import { projectChecklist } from '../src/checklist.mjs';
+import { renderChecklists } from '../src/report.mjs';
 
 const help=[
  'Source Guard · 本地源码检查',
@@ -34,11 +35,11 @@ const help=[
  '  coverage [--security-only] [--composer <composer.lock>] [--out 目录]',
  '  --composer  仅利用本地生产依赖估算 PHP 安全规则适用范围，不检查项目源码。',
  '  demo [--security-only] [--out 目录]      只检查合成示例',
- '  scan [--security-only] --root <目录> [--root <目录> ...] [--out 目录]',
+ '  scan [--security-only] --root <目录> [--root <目录> ...] [--type 类型] [--out 目录]',
  '  scan [--security-only] --config <项目清单> [--fail-on never|error|warning]',
  '  --security-only  仅启用安全规则，跳过 JS/TS 质量检查。默认启用全部规则。',
- '  business --init [--suite all|oss|url|access] [--out 目录]  生成业务单测用例，尚未执行',
- '  business --input <本地单测记录.json> [--out 目录]  核对允许、拒绝及实际操作，不执行项目代码',
+ '  checklist --config <项目清单> [--out 目录]  仅生成业务风险核对清单，不读取业务代码',
+ '  checklist --type pc|pda|backend|fullstack|generic [--out 目录]  按类型生成清单',
  '  prioritize --input <Trivy JSON 或中文 CSV> [--out 目录]',
  '  review --input <report.json> [--out 目录]  从本地报告生成 Word 审查表和离线网页',
  '  summarize --input <本地报告> [--out 目录]  只汇总 Psalm、PHPCS JSON 或 SARIF 2.1.0',
@@ -68,7 +69,7 @@ const errors={
  INVALID_EXTERNAL_REPORT:'外部报告格式不受支持或统计不一致，需使用本地 UTF-8 JSON 或内嵌结果的 SARIF 2.1.0。',
  INVALID_COMPOSER_LOCK:'需要本地 composer.lock 文件，须包含有效的生产依赖列表且不超过 8 MiB。',
  INVALID_REVIEW:'请指定 Source Guard 生成的本地 JSON 报告。',
- INVALID_BUSINESS:'业务单测记录无效。请核对用例版本、分组、编号、固定输入和观察值，仅接受 64 KiB 以内的本地 UTF-8 JSON。',
+ PROJECT_TYPE:'项目类型需填写 pc、pda、backend、fullstack 或 generic。留空时请省略 type 字段。',
  USAGE:'命令或参数无效，请执行 help。',
  DEMO_FAILED:'示例检查未通过，未确认当前引擎可用。'
 };
@@ -97,24 +98,21 @@ function prepareOutput(out){
   mkdirSync(dir,{recursive:true});
   return mkdtempSync(path.join(dir,date()+'-'));
 }
-function business(opts){
-  const init=opts.init===true;
-  if(init===(opts.input!==undefined)||(!init&&opts.suite!==undefined))throw Error('USAGE');
-  const document=init?businessTemplate(opts.suite):readBusinessRecord(opts.input);
-  const result=evaluateBusiness(document);
+function checklist(opts){
+  if((opts.type!==undefined)===(opts.config!==undefined))throw Error('USAGE');
+  const entries=opts.config!==undefined?projects(opts):[{name:'项目类型模板',type:opts.type}];
+  validateProjectList(entries);
+  const lists=entries.map(p=>({name:p.name.trim(),checklist:projectChecklist(p)}));
   requireLocal([opts.out??path.join(ROOT,'reports')],'out');
   const dir=prepareOutput(opts.out);
-  const options={flag:'wx',mode:0o600};
-  const file=path.join(dir,init?'business.local.json':'business.json');
-  writeFileSync(file,JSON.stringify(init?document:result,null,2)+'\n',options);
-  writeFileSync(path.join(dir,'business.md'),renderBusiness(result,{template:init}),options);
-  if(init)console.log('已生成 '+result.rows.length+' 项业务单测用例，尚未执行。模板 '+file);
-  else{
-    const t=result.totals;
-    console.log('单测记录 · 符合 '+t.passed+'，不符合 '+t.failed+'，未执行 '+t.missing+'，执行异常 '+t.error);
-    process.exitCode=result.exitCode;
-  }
-  console.log('业务单测清单 '+path.join(dir,'business.md'));
+  const save=(file,data)=>writeFileSync(path.join(dir,file),data,{flag:'wx',mode:0o600});
+  save('checklist.md',renderChecklists(lists,true));
+  save('checklist.json',JSON.stringify({scope:'checklist',projects:lists},null,2)+'\n');
+  const word=renderReviewWord({checklistOnly:true,projects:lists});
+  if(word)save('checklist.docx',word);
+  else console.warn('未生成 Word 文件，仍可使用 Markdown 和 JSON 清单。');
+  for(const {name,checklist:c} of lists)console.log(name+'　'+c.label+'　待核实 '+c.items.length+' 项');
+  console.log('仅生成清单，未运行扫描。目录 '+dir);
 }
 function saveReviews(dir,result){
   const {html,docx}=writeReviews(dir,result);
@@ -149,14 +147,15 @@ function saveFailure(error,out){
 }
 function projects(options){
   if(Boolean(options.root?.length)===Boolean(options.config))throw Error('USAGE');
-  if(options.root)return options.root.map(root=>({name:path.basename(localPath(root)),root}));
+  if(options.root)return options.root.map(root=>({name:path.basename(localPath(root)),root,type:options.type}));
+  if(options.type!==undefined)throw Error('USAGE');
   const configPath=localPath(options.config);
   requireLocal([configPath],'config');
   const data=JSON.parse(readLocal(configPath,128*1024).toString('utf8').replace(/^\uFEFF/,''));
   if(!Array.isArray(data.projects)||Object.keys(data).some(k=>k!=='projects'))throw Error('PROJECT_LIST');
-  return data.projects.map(({name,root})=>{
+  return data.projects.map(({name,root,type})=>{
     localPath(root);
-    return {name,root:path.resolve(path.dirname(configPath),root)};
+    return {name,root:path.resolve(path.dirname(configPath),root),type};
   });
 }
 function demo(out,options){
@@ -189,18 +188,18 @@ async function main(){
   const [cmd='help',...args]=process.argv.slice(2);
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
   const allowed={setup:['python','engine'],update:['trivy-only'],watch:['hours','trivy-only'],'watch-status':[],'stop-watch':[],status:['security-only'],doctor:[],rollback:['trivy-only'],
-    coverage:['out','security-only','composer'],scan:['scope','root','config','out','fail-on','security-only'],
+    coverage:['out','security-only','composer'],scan:['scope','root','config','type','out','fail-on','security-only'],
     demo:['out','security-only'],prioritize:['input','out'],review:['input','out'],summarize:['input','out'],
-    business:['init','suite','input','out']};
+    checklist:['config','type','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
   try{
-    const options=Object.fromEntries(allowed[cmd].map(k=>[k,{type:['security-only','trivy-only','init'].includes(k)?'boolean':'string',multiple:k==='root'}]));
+    const options=Object.fromEntries(allowed[cmd].map(k=>[k,{type:['security-only','trivy-only'].includes(k)?'boolean':'string',multiple:k==='root'}]));
     opts=parseArgs({args,options,allowPositionals:false,strict:true}).values;
   }catch{throw Error(cmd==='update'||cmd==='watch'?'OFFLINE_ONLY':'USAGE');}
   const ruleOptions={securityOnly:opts['security-only']??false};
   switch(cmd){
-    case 'business':return business(opts);
+    case 'checklist':return checklist(opts);
     case 'setup':
       if(!opts.python||!opts.engine)throw Error('USAGE');
       installEngine(opts.python,opts.engine);
