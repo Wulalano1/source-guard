@@ -1,6 +1,6 @@
 # Source Guard
 
-在开发机上检查一个或多个本地源码目录，输出中文报告。适合前端、PDA、PHP 后端、运维平台及其他服务共用。当前只提供 Windows x64 版。服务器检查接口保留为关闭状态。
+Source Guard 在开发机上离线检查一个或多个本地源码目录，输出中文报告。各类服务共用同一套工具和报告格式。当前只提供 Windows x64 版。
 
 0.4.0 的仓库检查同时运行 Semgrep CE 和 Trivy。前者检查自研源码，后者检查依赖公告、配置风险和疑似凭据。两个引擎使用各自的本地数据，在同一份中文报告里分开计数。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
 
@@ -48,20 +48,27 @@ node bin/guard.mjs doctor
 
 安装脚本从 PyPI 下载固定的 [Semgrep CE 1.189.0](https://pypi.org/project/semgrep/1.189.0/) Windows 包，先核验整包 SHA-256，再校验引擎及 DLL。已有对应的 Windows wheel 时，可将 `--download` 替换为本机 `.whl` 文件路径。Python 路径或工具目录变更后需重新安装引擎。更新规则不会自动升级引擎。暂不支持 Linux Runner。
 
-### 检查指定项目
+### 接入代码库
+
+在本地清单 `projects.local.json` 中，每个项目只填两个字段。用 `name` 指定报告里显示的名称，用 `root` 指定仓库或服务的本地目录。相对路径从清单所在文件夹算起。新增服务只需追加一行，无需修改工具或业务仓库。清单已被 Git 忽略。
+
+[示例清单](projects.example.json) 中，订单和账单服务的目录都叫 `api`，分别用 `orders-api` 和 `billing-api` 区分。去掉首尾空格后，名称在同一批内须唯一。每批可列 1 至 100 个项目，更多项目可以分批处理。同一批中尽量避免同时列出父目录和子目录，以免重复计数。
+
+新服务第一次接入时，先在 `report.md` 中核对文件类型、已检查文件数和适用规则数。遇到尚未覆盖的语言或依赖格式，先确认缺口，再决定是否补充通用规则。
+
+首次使用清单时，先复制示例。
 
 ```powershell
-node bin/guard.mjs scan --root ..\frontend --root ..\backend
 Copy-Item -LiteralPath .\projects.example.json -Destination .\projects.local.json
 ```
 
-也可以编辑 `projects.local.json`，填写本机实际目录，每个项目名称唯一。相对路径以清单所在文件夹为准。一个清单最多 100 个项目。使用清单时运行以下命令。
+将示例中的目录改成本机实际路径后，即可使用清单。
 
 ```powershell
 node bin/guard.mjs scan --config .\projects.local.json
 ```
 
-默认输出到工具目录下的 `reports/<日期>-<随机后缀>/`。可用 `--out` 指定本地父目录。不要放到自动同步或对外公开的位置。检查不会执行目标项目代码、安装项目依赖、提交改动或访问线上接口。
+临时检查也可以直接用 `--root` 指定一个或多个目录，项目名取各目录的最后一级名称。默认输出到工具目录下的 `reports/<日期>-<随机后缀>/`。可用 `--out` 指定本地父目录。不要放到自动同步或对外公开的位置。检查不会执行目标项目代码、安装项目依赖、提交改动或访问线上接口。
 
 ### 按 PHP 框架核对规则
 

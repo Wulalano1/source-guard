@@ -29,6 +29,16 @@ test('the two views use stable IDs and independent scales without reordering the
   assert.equal(m.projects[0].complete,true);
   assert.deepEqual(raw,copy);
 });
+test('different services retain separate rows even for identical files, rules and packages',()=>{
+  const raw=report();
+  const names=['orders-api','billing-api','billing-worker','web','移动端','数据同步','定时任务','新服务'];
+  raw.projects=names.map(name=>({...raw.projects[0],name}));
+  const model=reviewModel(raw);
+  assert.deepEqual(model.projects.map(p=>p.name),names);
+  assert.equal(model.rows.length,names.length*5);
+  for(const name of names)
+    assert.deepEqual(model.rows.filter(r=>r.project===name).map(r=>r.rank),['critical','high','medium','error','warning']);
+});
 test('notice incomplete inputs, missing version and stale DB without treating source errors as critical',()=>{
   const raw=report(),p=raw.projects[0];
   p.trivy.database.stale=true;

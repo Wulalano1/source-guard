@@ -171,8 +171,18 @@ function checkBatch(batch,p,{rules,quality},engine){
   }
 }
 
+// Word groups and HTML filters by the displayed name, with outer whitespace removed.
+function projectName(name) {
+  if(typeof name!=='string'||!name.trim()||!/^[\p{L}\p{N}_. -]{1,80}$/u.test(name))throw Error('PROJECT_NAME');
+  return name.trim();
+}
+export function validateProjectList(projects) {
+  if(!Array.isArray(projects)||!projects.length||projects.length>100)throw Error('PROJECT_LIST');
+  const names=new Set(projects.map(p=>projectName(p?.name)));
+  if(names.size!==projects.length)throw Error('PROJECT_LIST');
+}
 export function checkProject({name,root},snapshot,engine=inspectPolicy,selection=selectRules(snapshot)) {
-  if(typeof name!=='string'||!/^[\p{L}\p{N}_. -]{1,80}$/u.test(name))throw Error('PROJECT_NAME');
+  name=projectName(name);
   const p={name,files:0,checked:0,skipped:0,errors:[],findings:[],revision:readRevision(root),coverage:newMetrics()};
   let batch=[],bytes=0;
   const flush=()=>{
@@ -194,8 +204,7 @@ export function checkProject({name,root},snapshot,engine=inspectPolicy,selection
   return p;
 }
 export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
-  if(!Array.isArray(projects)||!projects.length || projects.length>100 ||
-    new Set(projects.map(p=>p.name)).size!==projects.length)throw Error('PROJECT_LIST');
+  validateProjectList(projects);
   const selection=selectRules(snapshot,options);
   return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard '+pkg.version,
     ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',

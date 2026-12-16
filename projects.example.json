@@ -1,24 +1,7 @@
 {
   "projects": [
-    {
-      "name": "backend",
-      "root": "../backend"
-    },
-    {
-      "name": "frontend",
-      "root": "../frontend"
-    },
-    {
-      "name": "pda",
-      "root": "../pda"
-    },
-    {
-      "name": "ops",
-      "root": "../ops"
-    },
-    {
-      "name": "other-service",
-      "root": "../other-service"
-    }
+    { "name": "orders-api", "root": "../orders/api" },
+    { "name": "billing-api", "root": "../billing/api" },
+    { "name": "billing-worker", "root": "../billing/worker" }
   ]
 }

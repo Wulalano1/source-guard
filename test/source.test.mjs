@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { scanSource, exitStatus, localPath } from '../src/source.mjs';
+import { scanSource, exitStatus, localPath, validateProjectList } from '../src/source.mjs';
 import { scan, renderMarkdown, renderSarif, providers } from '../src/index.mjs';
 import { ROOT } from '../src/engine.mjs';
 
@@ -63,6 +63,14 @@ test('multi-project isolation, empty checks and bad input fail closed',t=>{
   assert.equal(renderSarif(result).runs.length,2);
   assert.ok(renderSarif(result).runs.every(r=>!r.invocations[0].executionSuccessful));
   assert.throws(()=>scanSource([{name:'x',root},{name:'x',root}],snapshot,clean),/PROJECT_LIST/);
+});
+
+test('project names must remain distinct in reports, including at the batch limit',()=>{
+  const batch=Array.from({length:100},(_,i)=>({name:'服务 '+i}));
+  assert.doesNotThrow(()=>validateProjectList(batch));
+  assert.throws(()=>validateProjectList([...batch,{name:'extra'}]),/PROJECT_LIST/);
+  assert.throws(()=>validateProjectList([{name:'   '}]),/PROJECT_NAME/);
+  assert.throws(()=>scanSource([{name:'api'},{name:' api '}],snapshot,clean),/PROJECT_LIST/);
 });
 
 test('missing engine coverage and malformed native output are not clean results',t=>{

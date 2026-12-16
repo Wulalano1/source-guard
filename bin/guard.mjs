@@ -6,7 +6,7 @@ import { watchUpdates, watchStatus, stopWatch, DEFAULT_HOURS } from '../src/upda
 import { ROOT, LOCAL, date, CORE_VERSION, installEngine } from '../src/engine.mjs';
 import { scan, exitStatus, renderMarkdown, renderSarif, prioritize } from '../src/index.mjs';
 import { refresh, rollback, active, smoke } from '../src/updates.mjs';
-import { localPath, readLocal, readComposerLock } from '../src/source.mjs';
+import { localPath, readLocal, readComposerLock, validateProjectList } from '../src/source.mjs';
 import { languages,supports } from '../src/catalog.mjs';
 import { selectRules } from '../src/ruleset.mjs';
 import { sdkRules } from '../src/sdk.mjs';
@@ -57,7 +57,8 @@ const errors={
  NO_PREVIOUS_SNAPSHOT:'没有可回退的上一版。',
  UPDATE_LOCKED:'已有更新在进行。若先前异常退出，请确认进程已结束再检查 .local/updating.lock。',
  UPDATE_COMMUNITY_ARCHIVE:'GitHub 固定版规则包缺失、读取失败或摘要不匹配，已停止更新。',
- PROJECT_LIST:'项目清单为空、重名或超出数量上限。',
+ PROJECT_LIST:'每批请填写 1 至 100 个项目。去掉首尾空格后，项目名不能重复。同名目录可在清单中分别指定名称。',
+ PROJECT_NAME:'项目名需包含 1 至 80 个字符，可使用中文、字母、数字、空格、下划线、点或短横线，不能全为空格。',
  OFFLINE_ONLY:'更新命令不能接收项目和报告参数。',
  INVALID_EXTERNAL_REPORT:'外部报告格式不受支持或统计不一致，需使用本地 UTF-8 JSON 或内嵌结果的 SARIF 2.1.0。',
  INVALID_COMPOSER_LOCK:'需要本地 composer.lock 文件，须包含有效的生产依赖列表且不超过 8 MiB。',
@@ -215,10 +216,10 @@ async function main(){
       let data;
       try{
         data=JSON.parse(readLocal(opts.input,64*1024*1024).toString('utf8').replace(/^\uFEFF/,''));
-        if(data?.scope!=='source'||!data?.ruleset||!Array.isArray(data.projects)||!data.projects.length||
-          data.projects.length>100||new Set(data.projects.map(p=>p.name)).size!==data.projects.length||
-          data.projects.some(p=>typeof p.name!=='string'||!Array.isArray(p.findings)))throw Error();
+        if(data?.scope!=='source'||!data?.ruleset)throw Error();
       }catch{throw Error('INVALID_REVIEW');}
+      validateProjectList(data.projects);
+      if(data.projects.some(p=>!Array.isArray(p.findings)))throw Error('INVALID_REVIEW');
       saveReviews(prepareOutput(opts.out),data);
       return;
     }
