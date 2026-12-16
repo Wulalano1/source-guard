@@ -47,7 +47,7 @@ def new_box(engine, pins):
     # No persistent Windows profile or machine firewall change.
     sid=P()
     name="sg"+uuid.uuid4().hex[:9]
-    h=create_profile(name,name,"Temporary offline Semgrep scan",None,0,ptr(sid))
+    h=create_profile(name,name,"Temporary offline Source Guard scan",None,0,ptr(sid))
     if h: raise RuntimeError("SID generation failed "+hex(h&0xffffffff))
     s=w.LPWSTR()
     check(text_sid(sid,ptr(s)),"read SID")
@@ -58,7 +58,7 @@ def new_box(engine, pins):
         (box/'tmp').mkdir();grant(box/'tmp',s.value,"M")
         subprocess.run([r'C:\Windows\System32\icacls.exe',str(box/'tmp'),"/setintegritylevel","(OI)(CI)L"],check=True,capture_output=True)
         for filename, digest in pins.items():
-            if not re.fullmatch(r'[A-Za-z0-9._+-]+\.dll|semgrep-core\.exe', filename):
+            if not re.fullmatch(r'[A-Za-z0-9._+-]+\.dll|semgrep-core\.exe|trivy\.exe', filename):
                 raise ValueError('Invalid engine file')
             path = engine / filename
             target = box / filename
@@ -69,7 +69,7 @@ def new_box(engine, pins):
     except BaseException:
         cleanup(box); raise
     return box,sid
-def run(box,sid,cmd,timeout=120):
+def run(box,sid,cmd,timeout=120,*,trivy=False):
     init_size=S()
     init(None,2,0,ptr(init_size))
     buf=c.create_string_buffer(init_size.value)
@@ -90,8 +90,13 @@ def run(box,sid,cmd,timeout=120):
              "SEMGREP_ENABLE_VERSION_CHECK":"0","SEMGREP_SEND_METRICS":"off","LANG":"C.UTF-8"}
         # Windows builds the lowbox environment from these well-known profile paths.
         env.update({k:os.environ[k] for k in ("USERNAME","USERPROFILE","LOCALAPPDATA","APPDATA","PROGRAMDATA","HOMEDRIVE","HOMEPATH","PUBLIC","ALLUSERSPROFILE","OS","PROCESSOR_ARCHITECTURE","COMSPEC","SYSTEMDRIVE","NUMBER_OF_PROCESSORS") if k in os.environ})
+        if trivy:
+            # Go's GetTempPath uses the Windows lowbox subdirectory of LOCALAPPDATA.
+            (box/'tmp'/'Packages'/profiles[box]/'AC'/'Temp').mkdir(parents=True,exist_ok=True)
+            env.update({k:str(box/'tmp') for k in ('HOME','USERPROFILE','LOCALAPPDATA','APPDATA','XDG_CACHE_HOME','XDG_CONFIG_HOME')})
+            env.update({'TRIVY_DISABLE_TELEMETRY':'true','TRIVY_SKIP_VERSION_CHECK':'true','GOMAXPROCS':'3'})
         block=c.create_unicode_buffer(''.join(k+'='+v+'\0' for k,v in sorted(env.items())))
-        exe=box/'semgrep-core.exe'
+        exe=box/('trivy.exe' if trivy else 'semgrep-core.exe')
         command=c.create_unicode_buffer(subprocess.list2cmdline([str(exe),*cmd]))
         flags=0x08000000|0x80000|0x400|0x04
         try:check(start(str(exe),command,None,None,True,flags,block,str(box),ptr(si),ptr(pi)),"AppContainer creation")

@@ -2,7 +2,9 @@
 
 在开发机上检查一个或多个本地源码目录，输出中文报告。适合前端、PDA、PHP 后端、运维平台及其他服务共用。当前只提供 Windows x64 版。服务器检查接口保留为关闭状态。
 
-0.3.0 在 Registry 的基础上接入固定版本的 Semgrep 社区规则，按编号和匹配条件去重后，用上游标注样例验证，再写入离线快照。见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。人工核对项不计入自动规则。
+0.4.0 的仓库检查同时运行 Semgrep CE 和 Trivy。前者检查自研源码，后者检查依赖公告、配置风险和疑似凭据。两个引擎使用各自的本地数据，在同一份中文报告里分开计数。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
+
+从 0.3.x 升级时先运行一次 `node bin/guard.mjs update --trivy-only`，再用 `doctor` 离线自检。首次需要下载官方 Windows 版 Trivy、漏洞库和配置规则包。请给本机临时目录预留至少 4 GiB 空间。参见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。
 
 ## 从这里开始
 
@@ -15,7 +17,7 @@ node bin/guard.mjs demo
 node bin/guard.mjs coverage
 ```
 
-- `status` 展示引擎版本、公开规则包摘要、同步或切换日期、被排除的规则数、各语言的规则数和 KEV 目录版本。
+- `status` 展示两个引擎的版本、规则快照、Trivy 数据日期和摘要、各语言规则数及 KEV 目录版本。`trivy.ready` 仅表示所需文件存在，运行 `doctor` 时才实际校验和试运行。
 - `doctor` 离线检查引擎、规则加载、示例命中和对照样例。`demo` 走完整检查流程，并核对每条预期记录的文件、规则编号、行和列。
 - `coverage` 根据当前启用的规则生成清单。表中的规则数无法换算成漏洞数量或检出率。
 
@@ -89,6 +91,13 @@ node bin/guard.mjs coverage --security-only --composer ".\service\composer.lock"
 | `review.md` | 随 `coverage` 生成的 OWASP 人工核对表，供单独记录证据 |
 | `failure.md`、`failure.json` | 本地规则快照缺失、校验失败或引擎隔离失败时记录中止阶段，未提供的计数均为未知 |
 
+### Trivy 仓库检查
+
+- 在 `report.md` 查看各库的严重、高危数量，再按项目查看文件、依赖的当前版本与可用修复版本、配置编号、疑似凭据位置、建议和复验步骤。没有行号或修复版本时留空。疑似凭据只保留检查编号、级别和位置。
+- `report.json` 的 `projects[].trivy` 给出本次实际用到的引擎、漏洞库和配置规则包信息。`report.sarif` 将结果合并到对应项目，规则编号以 `trivy.` 开头。`targets` 是引擎返回的目标条数，不等同于输入文件数。没有相关锁文件时，不能据此断定所有依赖都安全。
+- `--security-only` 同样运行 Trivy。严重和高危对应 `error`，中危对应 `warning`。只有锁文件或配置的项目可仅由 Trivy 完成。缺少数据、摘要不符、隔离失败或未完成的检查返回 2，不会临时联网下载。
+- Trivy 只读取[允许的文本文件](src/trivy_input.py)，包括 Composer、npm、Yarn、pnpm 等清单和锁文件、源码、Dockerfile、Terraform 和 Kubernetes 配置。单文件上限 8 MiB，合计 256 MiB，最多 5 万文件。排除隐藏项、测试、第三方依赖、生成文件、凭据命名文件、二进制、非 UTF-8、链接、云占位符，以及仓库提供的 Trivy 配置和忽略文件。不检查 Git 历史、压缩包或 JAR，因此不下载 Java 归档索引。
+
 ### 如何核对报告范围
 
 1. 看 Git 基准。只读项目根目录下 Git 的本地提交元数据，不调用 Git 命令、钩子或过滤器。分支名和提交号不能证明工作区干净。无版本信息时明确标注，分离 HEAD 单独显示。
@@ -128,21 +137,44 @@ JSON 的 `projects[].revision`、`projects[].coverage` 与 SARIF 的 `runs[].pro
 
 ```mermaid
 flowchart LR
-  A[公开规则包与 KEV 目录] --> B[下载与结构校验]
+  A[公开规则包、KEV 和 Trivy 数据] --> B[下载与结构校验]
   B --> C[隔离引擎和正反例验证]
   C -->|通过| D[切换本地快照]
   C -->|失败| E[保留原快照]
-  D --> F[离线源码检查]
+  D --> F[Semgrep CE 与 Trivy 离线仓库检查]
   G[指定的本地源码] --> F
   F --> H[本地报告]
 ```
 
 ```powershell
 node bin/guard.mjs update
-node bin/guard.mjs watch --hours 12
+node bin/guard.mjs update --trivy-only
+node bin/guard.mjs watch --trivy-only
+node bin/guard.mjs watch-status
+node bin/guard.mjs stop-watch
+node bin/guard.mjs rollback --trivy-only
 ```
 
-`update` 立即检查一次。`watch` 启动后立即检查，之后按指定间隔重试，允许 1 到 168 个小时，默认 12 小时。按 Ctrl+C 停止。没有安装后台任务。需要无人值守时可由内部任务系统周期性执行 `update`，检查作业使用最近一次通过验证的本地快照。更新不会启动业务扫描。
+以上是可分别执行的操作。`update` 立即同步 Trivy 和源码规则，两个数据源独立更新和回退，任一更新失败返回 2。加 `--trivy-only` 仅操作 Trivy 漏洞库与配置包。更新命令不接受项目路径或报告输入，也不启动业务扫描。
+
+`watch` 启动后立即检查，默认每 6 小时再次检查，允许用 `--hours` 调整为 1 到 168 个小时。更新失败时保留上次通过验证的版本，到下一周期再试。打开另一个终端运行 `watch-status` 查看结果，`stop-watch` 可请求停止。每个工具目录只允许一个更新进程。退出此进程或注销后，循环停止。
+
+希望在当前 Windows 登录会话后台更新时，可在工具目录用 PowerShell 运行以下命令。启动后使用 `watch-status` 确认 `running`、`hours` 和 `result`。首次同步期间会显示 `updating`。
+
+```powershell
+$guard = (Resolve-Path -LiteralPath .\bin\guard.mjs).ProviderPath
+Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList ('"' + $guard + '" watch --trivy-only') -WorkingDirectory (Get-Location).ProviderPath -WindowStyle Hidden
+```
+
+有计划任务注册权限的 Windows 机器也可以用 `.\scripts\trivy-schedule.ps1 -Action Enable` 注册当前用户的交互式任务。首次在 6 小时后执行，无需保存登录密码。用 `-Action Status` 查看、`-Action Disable` 移除。计划任务只执行 `update --trivy-only`，需要用户已登录。与常驻进程二选一，回退前先停用自动更新。
+
+### Trivy 数据来源与隔离
+
+首次安装从 [Trivy 0.77.0 官方发行页](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0) 下载固定的 Windows x64 ZIP，分别校验[压缩包和二进制文件摘要](src/trivy-pin.json)。首次和定期更新从官方默认镜像源 `mirror.gcr.io/aquasec` 读取 [trivy-db:2 和 trivy-checks:2](https://trivy.dev/docs/latest/configuration/db/)，校验 OCI 清单、数据层大小、类型、SHA-256 和结构。仅在隔离自检通过后切换本地版本。保留当前、上一个版本和近期使用的归档。摘要用于检测内容变化，不等于发布者签名。
+
+漏洞库从发布日期起跨过两个自然日即在报告提示过期。离线时仍使用已校验的旧数据。配置规则单独标注日期，凭据内置规则随固定引擎升级。引擎不会自动跟随最新版。已知依赖公告和源码规则计数相互独立。
+
+运行检查时仅使用本地缓存。原生引擎启动前验证 Windows AppContainer 令牌及零网络能力。Trivy 关闭数据库、配置、VEX、版本检查、遥测和在线依赖查询，只访问准备好的本地输入副本。未设置非隔离回退。详见 [Trivy 网络依赖说明](https://trivy.dev/docs/latest/guide/advanced/air-gap/)。
 
 更新访问 [Semgrep Registry](https://semgrep.dev/registry) 的 `default`、`security-audit`、`owasp-top-ten`、`php`、`javascript`、`typescript`、`react` 七个包和 [CISA KEV](https://github.com/cisagov/kev-data) 公开目录。首次安装缺少社区归档时仅从 GitHub 的 codeload.github.com 读取[固定提交](https://github.com/semgrep/semgrep-rules/tree/bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3)。后续更新重新校验缓存、与当次 Registry 数据比对，并复测样例。固定归档不跟随上游分支自动变化。运行检查、看报告和回退都不请求网络。不会将项目、命中或凭据发给更新源。KEV 仅用于已公开利用记录的优先级排序。
 
@@ -186,6 +218,8 @@ process.exitCode = exitStatus(result, 'never')
 
 ```powershell
 npm test
+python -I -B test/trivy_input_test.py
+python -I -B test/trivy_bridge_test.py
 npm run test:offline
 ```
 

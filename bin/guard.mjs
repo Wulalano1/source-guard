@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util';
 import { writeFileSync,mkdirSync,mkdtempSync,rmSync,readFileSync } from 'node:fs';
 import path from 'node:path';
-import { setTimeout as wait } from 'node:timers/promises';
+import { watchUpdates, watchStatus, stopWatch, DEFAULT_HOURS } from '../src/update-watch.mjs';
 import { ROOT, LOCAL, date, CORE_VERSION, installEngine } from '../src/engine.mjs';
 import { scan, exitStatus, renderMarkdown, renderSarif, prioritize } from '../src/index.mjs';
 import { refresh, rollback, active, smoke } from '../src/updates.mjs';
@@ -15,14 +15,18 @@ import { coverage } from '../src/coverage.mjs';
 import { summarizeExternal, renderExternal } from '../src/external.mjs';
 import { communitySummary } from '../src/community.mjs';
 import { phpScope, renderPhpDetails } from '../src/php-scope.mjs';
+import { trivyStatus, trivyPointer, verifyTrivy, requireLocal } from '../src/trivy.mjs';
+import { refreshTrivy, rollbackTrivy } from '../src/trivy-update.mjs';
 
 const help=[
  'Source Guard · 本地源码检查',
  '  setup --python <python.exe> --engine <CE 目录>   固定本机引擎',
- '  update                          更新 Registry 和 KEV，验证固定版 GitHub 补充包',
- '  watch [--hours 12]              前台定期更新，停止进程即停止更新',
+ '  update [--trivy-only]           更新 Trivy 漏洞库、配置规则、Registry 和 KEV',
+ '  watch [--hours 6] [--trivy-only] 前台立即更新，此后默认每 6 小时再检查一次',
+ '  watch-status | stop-watch       查看或停止当前安装目录的更新进程',
  '  status [--security-only]        查询版本和启用的规则数',
- '  doctor | rollback               离线自检、回退上一版',
+ '  doctor                          离线自检两个引擎和本地数据库',
+ '  rollback [--trivy-only]         回退源码规则，指定选项时只回退 Trivy 数据',
  '  coverage [--security-only] [--composer <composer.lock>] [--out 目录]',
  '  --composer  仅利用本地生产依赖估算 PHP 安全规则适用范围，不检查项目源码。',
  '  demo [--security-only] [--out 目录]      只检查合成示例',
@@ -31,9 +35,18 @@ const help=[
  '  --security-only  仅启用安全规则，跳过 JS/TS 质量检查。默认启用全部规则。',
  '  prioritize --input <Trivy JSON 或中文 CSV> [--out 目录]',
  '  summarize --input <本地报告> [--out 目录]  只汇总 Psalm、PHPCS JSON 或 SARIF 2.1.0',
- '仅 update 和 watch 下载公开数据。仅支持 source 范围。'
+ '仅 update 和 watch 下载公开数据。scan 和 demo 在本地离线使用 Semgrep 与 Trivy，仅支持代码仓库。'
 ].join('\n');
 const errors={
+ WATCH_RUNNING:'已有更新进程或状态文件被占用，请使用 watch-status 核对。',
+ TRIVY_INPUT:'仅支持可访问的本地目录，不允许网络路径、链接或目录联接。',
+ TRIVY_DOWNLOAD:'Trivy 官方数据下载或摘要校验失败，未启用新数据。',
+ TRIVY_REGRESSION:'Trivy 数据日期早于现有版本，保留原版本。',
+ TRIVY_DB_INVALID:'Trivy 本地数据不匹配，无法使用。',
+ TRIVY_DB_MISSING:'尚无本地 Trivy 数据，请单独运行 update --trivy-only。',
+ TRIVY_VERIFY:'Trivy 离线自检失败，未启用新数据。',
+ TRIVY_SETUP:'Trivy 安装包或引擎摘要不符。',
+ TRIVY_ISOLATION:'Trivy 未能在无网络 AppContainer 内完成自检。',
  MISSING_SNAPSHOT:'尚无本地规则，请先运行 update。',
  DAMAGED_SNAPSHOT:'规则校验失败，检查已停止，请回退上一版。',
  SETUP_REQUIRED:'请先运行 setup 并指定本机 Python 和 Semgrep CE 目录。',
@@ -62,7 +75,7 @@ function describeSnapshot(b,options){
   const {rules,mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules}=selectRules(b,options);
   const byLang=Object.fromEntries([...languages].map(l=>[l,rules.filter(r=>supports(r,l)).length+
     (['javascript','typescript'].includes(l)?sdkRules.length+localQualityRules:0)]));
-  return {version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,
+  return {version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,trivy:trivyStatus(),
     registryDate:b.registryDate??null,community:communitySummary(b),
     mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules,byLang,
     kev:{version:b.kev.version,date:b.kev.date,entries:b.kev.items.length},packs:b.packs,
@@ -80,7 +93,9 @@ function saveReport(result,out){
     ['report.json',JSON.stringify(result,null,2)]
   ])writeFileSync(path.join(dir,name),data,{flag:'wx',mode:0o600});
   console.log('报告目录 '+dir);
-  for(const p of result.projects)console.log(p.name+' · '+p.checked+'/'+p.files+' 个候选文件完成，按语言适用 '+p.coverage.applicable+'/'+result.ruleset.count+' 条规则，'+p.findings.length+' 条命中，'+p.errors.length+' 项检查异常');
+  for(const p of result.projects)console.log(p.name+' · 源码 '+p.checked+'/'+p.files+'，规则 '+p.coverage.applicable+'/'+result.ruleset.count+'，命中 '+p.findings.length+'，异常 '+p.errors.length+
+    ' · Trivy '+(p.trivy.state==='complete'?'完成':'未完成')+'，输入 '+p.trivy.files+'，记录 '+p.trivy.findings.length+
+    (p.trivy.database.stale?'，漏洞库已过期':'')+(p.trivy.errors.length?'，'+p.trivy.errors.join('、'):''));
 }
 // Failed preflight and isolation must never look like a zero-hit report.
 function saveFailure(error,out){
@@ -99,6 +114,7 @@ function projects(options){
   if(Boolean(options.root?.length)===Boolean(options.config))throw Error('USAGE');
   if(options.root)return options.root.map(root=>({name:path.basename(localPath(root)),root}));
   const configPath=localPath(options.config);
+  requireLocal([configPath],'config');
   const data=JSON.parse(readLocal(configPath,128*1024).toString('utf8').replace(/^\uFEFF/,''));
   if(!Array.isArray(data.projects)||Object.keys(data).some(k=>k!=='projects'))throw Error('PROJECT_LIST');
   return data.projects.map(({name,root})=>{
@@ -110,6 +126,9 @@ function demo(out,options){
   const dir=mkdtempSync(path.join(LOCAL,'examples-'));
   try{
     for(const [n,s] of Object.entries(examples))writeFileSync(path.join(dir,n),s);
+    writeFileSync(path.join(dir,'Dockerfile'),'FROM scratch\nCOPY sample.txt /sample.txt\n');
+    writeFileSync(path.join(dir,'package-lock.json'),JSON.stringify({name:'demo',lockfileVersion:3,
+      packages:{'':{name:'demo'},'node_modules/sg-sample':{version:'1.0.0'}}}));
     const result=scan([{name:'合成对照样例',root:dir}],options);
     const p=result.projects[0];
     if(exitStatus(result)!==0||p.checked!==Object.keys(examples).length)throw Error('DEMO_FAILED');
@@ -117,16 +136,28 @@ function demo(out,options){
     saveReport(result,out);
   } finally {rmSync(dir,{force:true,recursive:true});}
 }
+async function updateData(only){
+  let trivy,source,failed=false;
+  try{trivy=await refreshTrivy();}
+  catch(err){failed=true;console.error('Trivy 更新未完成。'+message(err));}
+  if(!only){
+    try{source=await refresh();}
+    catch(err){failed=true;console.error('源码规则更新未完成。'+message(err));}
+  }
+  if(source)console.log(JSON.stringify(describeSnapshot(source,{}),null,2));
+  else if(trivy)console.log(JSON.stringify({trivy},null,2));
+  return !failed;
+}
 async function main(){
   const [cmd='help',...args]=process.argv.slice(2);
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
-  const allowed={setup:['python','engine'],update:[],watch:['hours'],status:['security-only'],doctor:[],rollback:[],
+  const allowed={setup:['python','engine'],update:['trivy-only'],watch:['hours','trivy-only'],'watch-status':[],'stop-watch':[],status:['security-only'],doctor:[],rollback:['trivy-only'],
     coverage:['out','security-only','composer'],scan:['scope','root','config','out','fail-on','security-only'],
     demo:['out','security-only'],prioritize:['input','out'],summarize:['input','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
   try{
-    const options=Object.fromEntries(allowed[cmd].map(k=>[k,{type:k==='security-only'?'boolean':'string',multiple:k==='root'}]));
+    const options=Object.fromEntries(allowed[cmd].map(k=>[k,{type:['security-only','trivy-only'].includes(k)?'boolean':'string',multiple:k==='root'}]));
     opts=parseArgs({args,options,allowPositionals:false,strict:true}).values;
   }catch{throw Error(cmd==='update'||cmd==='watch'?'OFFLINE_ONLY':'USAGE');}
   const ruleOptions={securityOnly:opts['security-only']??false};
@@ -135,21 +166,19 @@ async function main(){
       if(!opts.python||!opts.engine)throw Error('USAGE');
       installEngine(opts.python,opts.engine);
       console.log('已校验并复制 CE '+CORE_VERSION+'。');return;
-    case 'watch': {
-      const h=Number(opts.hours??12);
-      if(!Number.isInteger(h)||h<1||h>168)throw Error('USAGE');
-      for(;;){
-        try {const b=await refresh();console.log(date()+' 更新检查成功 '+b.id.slice(0,16));}
-        catch(err){console.error(date()+' 更新未完成，保留原有快照。'+message(err));}
-        await wait(h*3600000);
-      }
-    }
-    case 'status':case 'doctor':case 'update':case 'rollback':{
-      const b=cmd==='update'?await refresh():cmd==='rollback'?await rollback():active();
-      if(cmd==='doctor') smoke(b.rules);
+    case 'update':
+      if(!await updateData(opts['trivy-only']))process.exitCode=2;
+      return;
+    case 'watch-status':console.log(JSON.stringify(watchStatus()));return;
+    case 'stop-watch':console.log(stopWatch()?'已请求停止更新，正在进行的校验完成后退出。':'没有正在运行的更新进程。');return;
+    case 'watch':return watchUpdates(updateData,{hours:Number(opts.hours??DEFAULT_HOURS),trivyOnly:opts['trivy-only']??false});
+    case 'status':case 'doctor':case 'rollback':{
+      if(opts['trivy-only']){console.log(JSON.stringify({trivy:await rollbackTrivy()},null,2));return;}
+      const b=cmd==='rollback'?await rollback():active();
+      if(cmd==='doctor'){smoke(b.rules);verifyTrivy(trivyPointer().current);}
       console.log(JSON.stringify(describeSnapshot(b,ruleOptions),null,2));return;
     }
-    case 'demo':demo(opts.out,ruleOptions);return;
+    case 'demo':requireLocal([opts.out??path.join(ROOT,'reports')],'out');demo(opts.out,ruleOptions);return;
     case 'coverage':{
       const snapshot=active();
       let scope;
@@ -184,6 +213,7 @@ async function main(){
       const gate=opts['fail-on']??'never';
       if(!['never','warning','error'].includes(gate))throw Error('USAGE');
       const inputs=projects(opts);
+      requireLocal([opts.out??path.join(ROOT,'reports')],'out');
       let result;
       try{result=scan(inputs,ruleOptions);}
       catch(error){saveFailure(error,opts.out);throw error;}

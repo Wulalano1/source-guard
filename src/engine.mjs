@@ -44,8 +44,7 @@ export function installEngine(python, dir) {
 
 // The engine cannot see the checkout or the parent environment. Only reviewed data
 // crosses the JSON pipe, and stdout/stderr from semgrep-core never reach a report.
-export function inspectPolicy(files, rules) {
-  if (!files.length || !rules.length) throw Error('NO_POLICY_INPUT');
+export function runBridge(script,job,timeout=510000) {
   if (process.platform !== 'win32') throw Error('ISOLATION_UNAVAILABLE');
   let config;
   try {config=JSON.parse(readFileSync(configPath,'utf8').replace(/^\uFEFF/,''));}
@@ -58,16 +57,23 @@ export function inspectPolicy(files, rules) {
     if(process.env[key])env[key]=process.env[key];
   }
   env.PATH=path.join(process.env.SystemRoot,'System32');
-  const r=spawnSync(config.python,['-I','-B',bridge],{
-    windowsHide:true, cwd:ROOT,env, input:JSON.stringify({engine:config.engine, files, rules}),
-    encoding:'utf8',maxBuffer:32*1024*1024,timeout:510000
+  if(![bridge,path.join(ROOT,'src','trivy_bridge.py')].includes(script))throw Error('ISOLATION_UNAVAILABLE');
+  const r=spawnSync(config.python,['-I','-B',script],{
+    windowsHide:true, cwd:ROOT,env, input:JSON.stringify({...job,engine:config.engine}),
+    encoding:'utf8',maxBuffer:32*1024*1024,timeout
   });
   let output;
   try {output=JSON.parse(r.stdout);} catch {throw Error('ISOLATION_UNAVAILABLE');}
+  if(script!==bridge&&r.status===0)return output;
   if (r.status!==0 || !Array.isArray(output.issues) || !Array.isArray(output.scanned)) {
     const kind=String(output?.failure);
     throw Error(['RuntimeError','KeyError','ValueError','TimeoutError','OSError','PermissionError',
       'FileNotFoundError','JSONDecodeError'].includes(kind)?'ISOLATED_'+kind:'ISOLATED_FAILED');
   }
   return output;
+}
+
+export function inspectPolicy(files, rules) {
+  if (!files.length || !rules.length) throw Error('NO_POLICY_INPUT');
+  return runBridge(bridge,{files,rules});
 }

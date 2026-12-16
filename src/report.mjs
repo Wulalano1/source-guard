@@ -1,6 +1,7 @@
 import {errorLabels, exclusionLabels, safeMetrics, safeRevision} from './metrics.mjs';
 import {renderPhpScope} from './php-scope.mjs';
 import {extensions,languages as knownLanguages} from './catalog.mjs';
+import {normalizeTrivy,trivyDetails,addTrivySarif} from './trivy-report.mjs';
 
 const kinds = { policy: '安全规范', quality: '代码质量', review: '需人工复核' };
 const levels = { error: '错误', warning: '警告', info: '提示' };
@@ -65,18 +66,20 @@ function project(raw, activeRules) {
   const skipped = count(raw?.skipped);
   const errors = Array.isArray(raw?.errors) ? raw.errors.length : null;
   const findings = list(raw?.findings).map(finding);
+  const trivy = Object.hasOwn(raw??{},'trivy') ? normalizeTrivy(raw.trivy,relativePath) : null;
   const totals = { error: 0, warning: 0, info: 0 };
   for (const row of findings) totals[row.level] += 1;
   const issues = [];
   if (activeRules === 0) issues.push('未加载检查规则，无法判断检查结果');
-  if (!checked) issues.push('没有已检查文件，不能判断是否存在问题');
+  if (!checked && !(files===0 && trivy?.files>0)) issues.push('没有已检查文件，不能判断是否存在问题');
+  if (trivy && trivy.state!=='complete') issues.push('Trivy 仓库检查不完整，请核实本地引擎和数据状态');
   if (skipped) issues.push('有 '+skipped+' 个候选文件未完成全部检查，需确认解析和文件大小限制');
   if (errors) issues.push(`有 ${errors} 项检查异常，未保留原始诊断内容`);
   if ([files, checked, skipped, errors].includes(null) || !Array.isArray(raw?.findings) ||
       checked + skipped !== files) {
     issues.push('统计信息缺失或不一致，请核对检查范围');
   }
-  return { name, files, checked, skipped, errors, findings, totals, issues,
+  return { name, files, checked, skipped, errors, findings, totals, issues, trivy,
     coverage:safeMetrics(raw?.coverage), revision:safeRevision(raw?.revision) };
 }
 
@@ -128,7 +131,7 @@ function scopeDetails(lines,p) {
     lines.push(r.state==='unversioned'?'项目根目录未发现 Git 元数据。':
       'Git 基准　'+branch+' · '+(r.commit?.slice(0,12)??'提交未知')+'。检查针对工作目录，未核实是否有未提交改动。','');
   }
-  if(!m)return;
+  if(!m||(!p.files&&p.trivy?.files>0))return;
   const n=v=>v??'未知';
   const e=m.engine;
   lines.push('按候选文件的语言去重，共有 **'+n(m.applicable)+' 条适用规则**。同一条规则可能适用于多种语言，各行不宜相加。','',
@@ -166,8 +169,10 @@ export function renderMarkdown(report) {
   const { date, engine, ruleset, projects, review } = normalize(report);
   const incomplete = projects.filter(p => p.issues.length).length;
   const hits = projects.reduce((n, p) => n + p.findings.length, 0);
+  const combined = projects.some(p=>p.trivy);
+  const trivyHits = projects.reduce((n,p)=>n+(p.trivy?.findings.length??0),0);
   const lines = [
-    '# 源码检查报告', '',
+    combined?'# 代码仓库安全检查报告':'# 源码检查报告', '',
     `检查日期 ${date} · 引擎 ${md(engine)} · 规则版本 ${md(ruleset.version)} · ${ruleset.mode === 'security-only' ? '仅安全规则' : '全部规则'} · 规则数 ${ruleset.count ?? '未知'}`, '',
     `公开规则来源 ${md(ruleset.source)} · 快照同步或切换日期 ${ruleset.updated}`, '',
   ];
@@ -179,31 +184,49 @@ export function renderMarkdown(report) {
     lines.push('未提供代码库检查结果，无法判断覆盖范围。', '');
   } else {
     lines.push(
-      `本次涉及 ${projects.length} 个代码库，共记录 ${hits} 条规则命中。${incomplete ? `其中 ${incomplete} 个代码库检查不完整。` : ''}`,
+      `本次涉及 ${projects.length} 个代码库，`+
+      (combined?`源码检查命中 ${hits} 条，Trivy 另报告 ${trivyHits} 条。`:`共记录 ${hits} 条规则命中。`)+
+      (incomplete?`其中 ${incomplete} 个代码库检查不完整。`:''),
       '', '规则命中需要结合上下文复核。级别反映规则优先级，置信度描述代码模式的匹配把握，均不能证明线上存在漏洞或已发生攻击。', '',
-      '文件数只统计符合源码范围的候选文件，已排除依赖、构建产物、测试、隐藏文件和不支持的格式。未命中仅代表当前规则在已检查文件中未报告问题。', '',
-      '| 代码库 | 候选文件 | 已检查 | 跳过 | 检查异常 | 错误级 | 警告级 | 提示级 | 状态 |',
-      '|---|---:|---:|---:|---:|---:|---:|---:|---|',
+      '源码候选文件已排除第三方依赖、构建产物、测试、隐藏文件和不支持的格式。未命中仅代表当前规则在已检查文件中未报告问题。', '',
+      ...(combined?[
+        '源码检查与 Trivy 分开计数。两者可能检查同一文件，不累加文件数。Trivy 的依赖、配置和疑似凭据记录不计入源码规则数。','',
+        '| 代码库 | 源码已检查 / 候选 | 源码命中 | Trivy 输入文件 | Trivy 严重 / 高危 | Trivy 全部记录 | 整体状态 |',
+        '|---|---:|---:|---:|---:|---:|---|',
+      ]:[
+        '| 代码库 | 候选文件 | 已检查 | 跳过 | 检查异常 | 错误级 | 警告级 | 提示级 | 状态 |',
+        '|---|---:|---:|---:|---:|---:|---:|---:|---|',
+      ]),
     );
   }
   for (const p of projects) {
     const state = p.issues.length ? '不完整' : '已完成';
+    if(combined){
+      const t=p.trivy;
+      const checked=p.files===0?'无源码候选':(p.checked??'未知')+' / '+(p.files??'未知');
+      const counts=t?[t.files??'未知',t.totals.CRITICAL+' / '+t.totals.HIGH,t.findings.length]:['—','—','—'];
+      lines.push('| '+[md(p.name),checked,p.findings.length,...counts,state].join(' | ')+' |');
+      continue;
+    }
     const counts = [p.files, p.checked, p.skipped, p.errors, p.totals.error, p.totals.warning, p.totals.info];
     lines.push(`| ${md(p.name)} | ${counts.map(n => n ?? '未知').join(' | ')} | ${state} |`);
   }
   for (const p of projects) {
-    if (!p.issues.length && !p.findings.length && !p.coverage && !p.revision) continue;
+    if (!p.issues.length && !p.findings.length && !p.coverage && !p.revision && !p.trivy) continue;
     lines.push('', `## ${md(p.name)}`, '');
     for (const issue of p.issues) lines.push(`- ${issue}。`);
     if(p.issues.length)lines.push('');
+    if(p.trivy)trivyDetails(lines,p.trivy,md);
     scopeDetails(lines,p);
     if (p.findings.length) {
-      lines.push('### 命中明细','');
+      lines.push(p.trivy?'### 源码规则命中明细':'### 命中明细','');
       lines.push(
         '| 级别 | 文件、行、列 | 规则 | 检查项 | 处理建议 | 验证方式 |',
         '|---|---|---|---|---|---|',
       );
       for (const item of p.findings) lines.push(details(item));
+    } else if(p.trivy) {
+      if(p.checked)lines.push('已检查的源码文件中没有源码规则命中。','');
     } else if(p.coverage) {
       lines.push(p.issues.length?'没有记录命中，检查未完成。':'本次已检查的文件中没有规则命中。','');
     }
@@ -248,6 +271,12 @@ function sarifRun(p, report) {
     if (row.fingerprint) result.partialFingerprints = { 'sourceGuard/v1': row.fingerprint };
     return result;
   });
+  let trivy;
+  if(p.trivy){
+    addTrivySarif(p.trivy,rules,indexes,results,location);
+    const {findings,...summary}=p.trivy;
+    trivy={...summary,count:findings.length};
+  }
   const invocation = { executionSuccessful: !p.issues.length };
   if (p.issues.length) {
     invocation.toolExecutionNotifications = p.issues.map(issue => ({ level: 'error', message: { text: issue } }));
@@ -262,6 +291,7 @@ function sarifRun(p, report) {
       scope: 'source', project: p.name, date: report.date, engine: report.engine,
       ruleset: report.ruleset, review: report.review,
       files: p.files, checked: p.checked, skipped: p.skipped, errorCount: p.errors,
+      ...(trivy?{trivy}:{}),
       ...(p.coverage?{coverage:p.coverage}:{}), ...(p.revision?{revision:p.revision}:{}),
     },
   };

@@ -28,6 +28,7 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   }
   const config=join(home,'inputs.json');
   const composer=join(home,'service','composer.lock');
+  writeFileSync(join(home,'service','Dockerfile'),'FROM scratch\nCOPY sample.txt /sample.txt\n');
   writeFileSync(composer,JSON.stringify({packages:[
     {name:'slim/slim',version:'4.15.2',dist:{url:mark}},
     {name:'illuminate/database',version:'v11.51.0'},{name:'example/'+mark,version:'dev-main'}
@@ -55,6 +56,12 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   const contents=readdirSync(dest).map(k=>readFileSync(join(dest,k),'utf8')).join('\n');
   assert.ok(!contents.includes(mark)&&!contents.includes('req.headers')&&!contents.includes('$_POST'));
   const data=JSON.parse(readFileSync(join(dest,'report.json'),'utf8'));
+  assert.ok(data.projects.every(p=>p.trivy.state==='complete'&&p.trivy.files>0));
+  assert.ok(data.projects[1].trivy.findings.some(r=>r.kind==='misconfiguration'&&r.path==='Dockerfile'));
+  const combined=JSON.parse(readFileSync(join(dest,'report.sarif'),'utf8')).runs[1];
+  assert.ok(combined.results.some(r=>r.properties?.engine==='Trivy'));
+  assert.ok(combined.invocations[0].executionSuccessful);
+  assert.equal(data.projects[1].trivy.database.digest,combined.properties.trivy.database.digest);
   assert.equal(data.projects.length,3);
   for (const p of data.projects) {
     assert.equal(p.files,1);assert.equal(p.checked,1);assert.equal(p.errors.length,0);

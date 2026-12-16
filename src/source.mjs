@@ -204,7 +204,10 @@ export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
 }
 export function exitStatus(report,gate='never') {
   if(!['never','warning','error'].includes(gate))throw Error('BAD_GATE');
-  if(!report.projects.length||report.projects.some(p=>p.errors.length||!p.checked||p.skipped))return 2;
+  if(!report.projects.length||report.projects.some(p=>p.errors.length||p.skipped||
+    (Object.hasOwn(p,'trivy')&&(p.trivy?.state!=='complete'||!p.trivy.files||p.trivy.errors?.length))||
+    (!p.checked&&!(p.files===0&&p.trivy?.files>0))))return 2;
   if(gate==='never')return 0;
-  return Number(report.projects.some(p=>p.findings.some(f=>f.level==='error'||(gate==='warning'&&f.level==='warning'))));
+  return Number(report.projects.some(p=>p.findings.some(f=>f.level==='error'||(gate==='warning'&&f.level==='warning'))||
+    p.trivy?.findings.some(f=>['CRITICAL','HIGH'].includes(f.severity)||(gate==='warning'&&f.severity==='MEDIUM'))));
 }
