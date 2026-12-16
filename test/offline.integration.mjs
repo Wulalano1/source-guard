@@ -53,6 +53,9 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   const result=cli('scan','--config',config,'--out',out,'--fail-on','warning');
   assert.equal(result.status,1,result.stderr);
   const dest=join(out,readdirSync(out)[0]);
+  const reviewPage=readFileSync(join(dest,'report.html'),'utf8');
+  assert.match(reviewPage,/安全审查清单/);
+  assert.match(reviewPage,/connect-src 'none'/);
   const contents=readdirSync(dest).map(k=>readFileSync(join(dest,k),'utf8')).join('\n');
   assert.ok(!contents.includes(mark)&&!contents.includes('req.headers')&&!contents.includes('$_POST'));
   const data=JSON.parse(readFileSync(join(dest,'report.json'),'utf8'));

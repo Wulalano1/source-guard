@@ -77,7 +77,7 @@ export function normalizeTrivy(raw,relativePath) {
     ...(checks==='cached'?{checksDigest,checksUpdated}:{})};
 }
 
-function advice(row) {
+export function advice(row) {
   if(row.kind==='misconfiguration'&&row.id==='DS-0002')return [
     '在最终构建阶段指定满足运行需求的非 root 用户，按需授予目录读写权限。',
     '确认服务可正常启动，日志及数据目录可用。使用相同配置规则复查 Dockerfile。',
@@ -100,7 +100,9 @@ function advice(row) {
   ];
 }
 
-function description(row) {
+export function description(row) {
+  if(row.kind==='misconfiguration'&&row.id==='DS-0013')return '使用 RUN cd 切换工作目录';
+  if(row.kind==='misconfiguration'&&row.id==='DS-0005')return '需核对 ADD 是否可改用 COPY';
   if(row.kind==='misconfiguration'&&row.id==='DS-0002')return '未指定非 root 运行用户';
   if(row.kind==='misconfiguration'&&row.id==='DS-0026')return '未定义 HEALTHCHECK 健康检查';
   if(row.kind!=='vulnerability')return types[row.kind];

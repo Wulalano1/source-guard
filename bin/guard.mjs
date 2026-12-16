@@ -17,6 +17,7 @@ import { communitySummary } from '../src/community.mjs';
 import { phpScope, renderPhpDetails } from '../src/php-scope.mjs';
 import { trivyStatus, trivyPointer, verifyTrivy, requireLocal } from '../src/trivy.mjs';
 import { refreshTrivy, rollbackTrivy } from '../src/trivy-update.mjs';
+import { writeReviews } from '../src/review-files.mjs';
 
 const help=[
  'Source Guard · 本地源码检查',
@@ -34,6 +35,7 @@ const help=[
  '  scan [--security-only] --config <项目清单> [--fail-on never|error|warning]',
  '  --security-only  仅启用安全规则，跳过 JS/TS 质量检查。默认启用全部规则。',
  '  prioritize --input <Trivy JSON 或中文 CSV> [--out 目录]',
+ '  review --input <report.json> [--out 目录]  从本地报告生成 Word 审查表和离线网页',
  '  summarize --input <本地报告> [--out 目录]  只汇总 Psalm、PHPCS JSON 或 SARIF 2.1.0',
  '仅 update 和 watch 下载公开数据。scan 和 demo 在本地离线使用 Semgrep 与 Trivy，仅支持代码仓库。'
 ].join('\n');
@@ -59,6 +61,7 @@ const errors={
  OFFLINE_ONLY:'更新命令不能接收项目和报告参数。',
  INVALID_EXTERNAL_REPORT:'外部报告格式不受支持或统计不一致，需使用本地 UTF-8 JSON 或内嵌结果的 SARIF 2.1.0。',
  INVALID_COMPOSER_LOCK:'需要本地 composer.lock 文件，须包含有效的生产依赖列表且不超过 8 MiB。',
+ INVALID_REVIEW:'请指定 Source Guard 生成的本地 JSON 报告。',
  USAGE:'命令或参数无效，请执行 help。',
  DEMO_FAILED:'示例检查未通过，未确认当前引擎可用。'
 };
@@ -86,6 +89,12 @@ function prepareOutput(out){
   mkdirSync(dir,{recursive:true});
   return mkdtempSync(path.join(dir,date()+'-'));
 }
+function saveReviews(dir,result){
+  const {html,docx}=writeReviews(dir,result);
+  console.log('离线审查表 '+html);
+  if(docx)console.log('Word 审查表 '+docx);
+  else console.warn('未生成 Word 文件，请核对本地 Python 和 python-docx 环境。离线网页仍可使用。');
+}
 function saveReport(result,out){
   const dir=prepareOutput(out);
   for(const [name,data] of [
@@ -93,6 +102,7 @@ function saveReport(result,out){
     ['report.json',JSON.stringify(result,null,2)]
   ])writeFileSync(path.join(dir,name),data,{flag:'wx',mode:0o600});
   console.log('报告目录 '+dir);
+  saveReviews(dir,result);
   for(const p of result.projects)console.log(p.name+' · 源码 '+p.checked+'/'+p.files+'，规则 '+p.coverage.applicable+'/'+result.ruleset.count+'，命中 '+p.findings.length+'，异常 '+p.errors.length+
     ' · Trivy '+(p.trivy.state==='complete'?'完成':'未完成')+'，输入 '+p.trivy.files+'，记录 '+p.trivy.findings.length+
     (p.trivy.database.stale?'，漏洞库已过期':'')+(p.trivy.errors.length?'，'+p.trivy.errors.join('、'):''));
@@ -153,7 +163,7 @@ async function main(){
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
   const allowed={setup:['python','engine'],update:['trivy-only'],watch:['hours','trivy-only'],'watch-status':[],'stop-watch':[],status:['security-only'],doctor:[],rollback:['trivy-only'],
     coverage:['out','security-only','composer'],scan:['scope','root','config','out','fail-on','security-only'],
-    demo:['out','security-only'],prioritize:['input','out'],summarize:['input','out']};
+    demo:['out','security-only'],prioritize:['input','out'],review:['input','out'],summarize:['input','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
   try{
@@ -197,6 +207,20 @@ async function main(){
       writeFileSync(path.join(path.dirname(dest),'review.md'),review,{flag:'wx',mode:0o600});
       writeFileSync(dest,body,{flag:'wx',mode:0o600});
       console.log('覆盖清单 '+dest);return;
+    }
+    case 'review':{
+      if(!opts.input)throw Error('USAGE');
+      requireLocal([opts.input],'config');
+      requireLocal([opts.out??path.join(ROOT,'reports')],'out');
+      let data;
+      try{
+        data=JSON.parse(readLocal(opts.input,64*1024*1024).toString('utf8').replace(/^\uFEFF/,''));
+        if(data?.scope!=='source'||!data?.ruleset||!Array.isArray(data.projects)||!data.projects.length||
+          data.projects.length>100||new Set(data.projects.map(p=>p.name)).size!==data.projects.length||
+          data.projects.some(p=>typeof p.name!=='string'||!Array.isArray(p.findings)))throw Error();
+      }catch{throw Error('INVALID_REVIEW');}
+      saveReviews(prepareOutput(opts.out),data);
+      return;
     }
     case 'summarize':{
       if(!opts.input)throw Error('USAGE');

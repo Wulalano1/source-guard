@@ -83,7 +83,7 @@ function project(raw, activeRules) {
     coverage:safeMetrics(raw?.coverage), revision:safeRevision(raw?.revision) };
 }
 
-function normalize(report) {
+export function normalize(report) {
   const ruleset = report?.ruleset;
   const c=ruleset?.community;
   const community=typeof c?.commit==='string'&&/^[a-f0-9]{40}$/.test(c.commit)&&
