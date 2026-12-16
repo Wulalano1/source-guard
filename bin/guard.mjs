@@ -13,11 +13,12 @@ import { sdkRules } from '../src/sdk.mjs';
 import { examples, verifyExamples } from '../src/fixture.mjs';
 import { coverage } from '../src/coverage.mjs';
 import { summarizeExternal, renderExternal } from '../src/external.mjs';
+import { communitySummary } from '../src/community.mjs';
 
 const help=[
  'Source Guard · 本地源码检查',
  '  setup --python <python.exe> --engine <CE 目录>   固定本机引擎',
- '  update                          立即更新官方规则和 KEV 目录',
+ '  update                          更新 Registry 和 KEV，验证固定版 GitHub 补充包',
  '  watch [--hours 12]              前台定期更新，停止进程即停止更新',
  '  status [--security-only]        查询版本和启用的规则数',
  '  doctor | rollback               离线自检、回退上一版',
@@ -38,6 +39,7 @@ const errors={
  SCOPE_DISABLED:'当前仅实现 source，服务器接口未启用。',
  NO_PREVIOUS_SNAPSHOT:'没有可回退的上一版。',
  UPDATE_LOCKED:'已有更新在进行。若先前异常退出，请确认进程已结束再检查 .local/updating.lock。',
+ UPDATE_COMMUNITY_ARCHIVE:'GitHub 固定版规则包缺失、读取失败或摘要不匹配，已停止更新。',
  PROJECT_LIST:'项目清单为空、重名或超出数量上限。',
  OFFLINE_ONLY:'更新命令不能接收项目和报告参数。',
  INVALID_EXTERNAL_REPORT:'外部报告格式不受支持或统计不一致，需使用本地 UTF-8 JSON 或内嵌结果的 SARIF 2.1.0。',
@@ -58,9 +60,10 @@ function describeSnapshot(b,options){
   const byLang=Object.fromEntries([...languages].map(l=>[l,rules.filter(r=>supports(r,l)).length+
     (['javascript','typescript'].includes(l)?sdkRules.length+localQualityRules:0)]));
   return {version:b.id,previous:b.previous,checked:b.checked,engine:CORE_VERSION,
+    registryDate:b.registryDate??null,community:communitySummary(b),
     mode,count,sourceRules,excludedRules,localPolicyRules,localQualityRules,byLang,
     kev:{version:b.kev.version,date:b.kev.date,entries:b.kev.items.length},packs:b.packs,
-    ...(b.added!==undefined?{added:b.added,removed:b.removed}:{})};
+    ...(b.added!==undefined?{added:b.added,changed:b.changed,removed:b.removed}:{})};
 }
 function prepareOutput(out){
   const dir=out ? localPath(out):path.join(ROOT,'reports');

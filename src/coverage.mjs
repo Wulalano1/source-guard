@@ -3,6 +3,7 @@ import { standards } from './standards.mjs';
 import { sdkRules } from './sdk.mjs';
 import { selectRules } from './ruleset.mjs';
 import { compareCatalog } from './baseline.mjs';
+import { communitySummary } from './community.mjs';
 
 export function coverage(b,options) {
   const selection=selectRules(b,options);
@@ -37,6 +38,32 @@ export function coverage(b,options) {
     lines.push('| '+lang+' | '+(rules.filter(r=>supports(r,lang)).length+(js?sdkRules.length:0))+' | '+(js?quality.length:0)+' |');
   }
   const baseline=compareCatalog(selection);
+  const supplement=communitySummary(b);
+  if(supplement){
+    const {added,held,sameId,conflict,sameContent,excluded,controls}=supplement;
+    const results=b.community.evidence;
+    const accepted=results.filter(r=>r.status==='pass');
+    const total=key=>accepted.reduce((n,r)=>n+r[key],0);
+    lines.push('','## 已接入的 GitHub 社区规则','',
+      'Registry 记录日期 '+(b.registryDate??'未知')+'。固定版本 [semgrep/semgrep-rules · '+supplement.commit.slice(0,12)+'](https://github.com/semgrep/semgrep-rules/tree/'+supplement.commit+')。','',
+      '新增并启用 **'+added+' 条**。相同编号和匹配条件 '+sameId+' 条，保留 Registry 版本的同名冲突 '+conflict+' 条，异名同条件 '+sameContent+' 条，延续停用 '+excluded+' 条，未通过样例 '+held+' 条。','',
+      '已启用的补充规则通过 '+total('positive')+' 个正例标注、'+total('negative')+' 个反例标注。'+accepted.filter(r=>!r.negative).length+' 条缺少上游反例。另用 '+controls+' 份无害文本检查基础误报。','',
+      '| 语言 | 社区补充 | 合计启用 |','|---|---:|---:|');
+    for(const [lang,n] of Object.entries(supplement.byLang)){
+      const local=['javascript','typescript'].includes(lang)?sdkRules.length+quality.length:0;
+      lines.push('| '+[lang,n,rules.filter(r=>supports(r,lang)).length+local].join(' | ')+' |');
+    }
+    lines.push('','### PHP 补充规则逐项核验','',
+      '按上游测试文件的行标注核对。路径限定仍生效，框架专用规则不能视为每个 PHP 文件都会执行。','',
+      '| 上游短编号 | 范围 | 正例通过 / 标注 | 反例通过 / 标注 | 置信度 | 状态 |','|---|---|---:|---:|---|---|');
+    for(const r of results.filter(r=>r.languages.includes('php'))){
+      const group=({'lang':'通用','laravel':'Laravel','wordpress-plugins':'WordPress'})[r.id.split('.')[1]]??'其他';
+      const conf=({LOW:'低',MEDIUM:'中',HIGH:'高'})[r.confidence]??'未标注';
+      lines.push('| '+[r.id.split('.').at(-1),group,(r.positive-r.missed)+'/'+r.positive,
+        r.negative?(r.negative-r.falsePositive)+'/'+r.negative:'无上游反例',conf,r.status==='pass'?'已启用':'隔离'].join(' | ')+' |');
+    }
+    lines.push('','[Semgrep Rules License v1.0](https://semgrep.dev/legal/rules-license/) · 仅内部使用。补充包按上游目录补全编号，保留原匹配条件及路径约束。');
+  }
   lines.push('','## 与 GitHub 社区规则目录的差异','',
     '参考 [semgrep/semgrep-rules · '+baseline.commit.slice(0,12)+'](https://github.com/semgrep/semgrep-rules/tree/'+baseline.commit+')。只对比安全类的公开规则编号，排除团队规则和质量检查。','',
     '| 语言 | 上游编号 | 与本地重合 | 上游未匹配 |',

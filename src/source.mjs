@@ -8,6 +8,7 @@ import { selectRules } from './ruleset.mjs';
 import { newMetrics, exclude, candidate, recordEngine, finishMetrics } from './metrics.mjs';
 import { readRevision } from './revision.mjs';
 import pkg from '../package.json' with {type:'json'};
+import { communitySummary } from './community.mjs';
 
 const skipFolders=new Map(Object.entries({
   dependency:['node_modules','vendor','pods','venv','third_party'],
@@ -150,7 +151,7 @@ export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
   const selection=selectRules(snapshot,options);
   return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard '+pkg.version,
     ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',
-      mode:selection.mode,count:selection.count},
+      mode:selection.mode,count:selection.count,registryDate:snapshot.registryDate??null,community:communitySummary(snapshot)},
     projects:projects.map(p=>checkProject(p,snapshot,engine,selection)),review};
 }
 export function exitStatus(report,gate='never') {

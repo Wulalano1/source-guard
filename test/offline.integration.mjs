@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { ROOT } from '../src/engine.mjs';
-import { active } from '../src/updates.mjs';
+import { active,selectPack } from '../src/updates.mjs';
+import { selectRules } from '../src/ruleset.mjs';
+import { communitySummary,matchDigest,officialEntries,readCommunity,verifyCommunity,checkControls } from '../src/community.mjs';
 
 test('offline CLI checks three synthetic directories and emits only sanitized metadata',t=>{
   const home=mkdtempSync(join(tmpdir(),'sg-integration-'));
@@ -68,6 +70,7 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.ok(data.projects[2].findings.some(r=>r.ruleId.startsWith('BUG-')));
   assert.equal(data.ruleset.mode,'all');
   const status=JSON.parse(cli('status','--security-only').stdout);
+  assert.deepEqual(status.community,communitySummary(active()));
   assert.equal(status.mode,'security-only');
   assert.equal(status.localQualityRules,0);
   assert.equal(status.count,status.sourceRules+status.localPolicyRules);
@@ -92,6 +95,8 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.equal(totals.incomplete,false);
   assert.equal(sarif.runs[0].properties.ruleset.mode,status.mode);
   assert.equal(sarif.runs[0].properties.ruleset.count,status.count);
+  assert.deepEqual(sarif.runs[0].properties.ruleset.community,status.community);
+  assert.deepEqual(security.ruleset.community,status.community);
   assert.deepEqual(sarif.runs[0].properties.coverage,security.projects[0].coverage);
   assert.equal(security.projects[0].coverage.applicable,status.byLang.typescript);
   const checklist=join(home,'coverage');
@@ -110,4 +115,28 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.equal(cli('prioritize','--input',input,'--out',triage).status,0);
   const text=readFileSync(join(triage,readdirSync(triage)[0],'priorities.json'),'utf8');
   assert.equal(text.includes(mark),false);assert.equal(JSON.parse(text).matched,1);
+});
+
+test('installed supplemental rules reproduce vendor annotations offline, without any checkout',()=>{
+  const b=active();
+  assert.ok(b.community,'Expected a verified community snapshot for this integration test');
+  const {rules}=selectRules(b,{securityOnly:true});
+  const installed=new Map(rules.map(r=>[r.id,r]));
+  const ids=new Set(b.community.ids);
+  const entries=officialEntries(readCommunity(false),selectPack).filter(e=>ids.has(e.rule.id));
+  assert.equal(ids.size,entries.length);
+  const bodies=new Set(rules.filter(r=>!ids.has(r.id)).map(matchDigest));
+  for(const e of entries){
+    const saved=installed.get(e.rule.id);
+    assert.deepEqual(saved,e.rule);
+    const key=matchDigest(saved);
+    assert.ok(!bodies.has(key));
+    bodies.add(key);
+    e.rule=saved;
+  }
+  const rows=verifyCommunity(entries);
+  assert.deepEqual(rows,b.community.evidence.filter(row=>row.status==='pass'));
+  assert.equal(checkControls(entries.map(e=>e.rule)),b.community.controls);
+  for(const held of b.community.evidence.filter(r=>r.status!=='pass'))
+    assert.equal(installed.has(held.id),false);
 });

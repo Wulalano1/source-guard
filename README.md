@@ -2,7 +2,7 @@
 
 在开发机上检查一个或多个本地源码目录，输出中文报告。适合前端、PDA、PHP 后端、运维平台及其他服务共用。当前只提供 Windows x64 版。服务器检查接口保留为关闭状态。
 
-0.2.0 增加按项目统计的覆盖范围、Git 基准、规则目录比对及外部报告汇总。见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。新增的目录索引和人工核对项不增加自动规则数量。
+0.3.0 在 Registry 的基础上接入固定版本的 Semgrep 社区规则，按编号和匹配条件去重后，用上游标注样例验证，再写入离线快照。见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。人工核对项不计入自动规则。
 
 ## 从这里开始
 
@@ -29,7 +29,7 @@ node bin/guard.mjs coverage --security-only
 node bin/guard.mjs demo --security-only
 ```
 
-仅安全模式只加载标记为 `security` 的公开规则和团队安全规范，跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查仍使用同一个语法解析器，解析失败仍会标记为检查不完整。当前快照启用 821 条公开安全规则和 7 条团队安全规范，合计 828 条。数量随规则更新变化，每个文件按语言匹配适用规则。
+仅安全模式只加载标记为 `security` 的公开规则和团队安全规范，跳过 JS/TS 的 9 条 `BUG-*` 质量检查。SDK 安全检查仍使用同一个语法解析器，解析失败仍会标记为检查不完整。快照 `55e1f51bcd411bfd` 含 821 条原有公开规则、98 条社区补充规则和 7 条团队规则，合计 926 条。实际以本地状态为准。PHP 从 42 条增至 64 条，其中本次新增的 22 条有 17 条针对特定框架。
 
 Markdown 报告标注“仅安全规则”或“全部规则”。JSON 的 `ruleset.mode` 和 SARIF 的 `runs[].properties.ruleset.mode` 分别用 `security-only` 或 `all` 表示选择，`count` 表示启用的规则总数。库调用可传 `scan(projects, { securityOnly: true })`。规则更新和 `doctor` 自检始终使用完整的对照样例。
 
@@ -129,13 +129,17 @@ node bin/guard.mjs watch --hours 12
 
 `update` 立即检查一次。`watch` 启动后立即检查，之后按指定间隔重试，允许 1 到 168 个小时，默认 12 小时。按 Ctrl+C 停止。没有安装后台任务。需要无人值守时可由内部任务系统周期性执行 `update`，检查作业使用最近一次通过验证的本地快照。更新不会启动业务扫描。
 
-更新只访问 [Semgrep Registry](https://semgrep.dev/registry) 的 `default`、`security-audit`、`owasp-top-ten`、`php`、`javascript`、`typescript`、`react` 七个包和 [CISA KEV](https://github.com/cisagov/kev-data) 公开目录。不会将项目、命中或凭据传给更新源。新发布的检测规则需要上游收录并通过本地检查。团队规则随代码版本维护。KEV 只整理已公开的利用记录，不生成检测规则。
+更新访问 [Semgrep Registry](https://semgrep.dev/registry) 的 `default`、`security-audit`、`owasp-top-ten`、`php`、`javascript`、`typescript`、`react` 七个包和 [CISA KEV](https://github.com/cisagov/kev-data) 公开目录。首次安装缺少社区归档时仅从 GitHub 的 codeload.github.com 读取[固定提交](https://github.com/semgrep/semgrep-rules/tree/bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3)。后续更新重新校验缓存、与当次 Registry 数据比对，并复测样例。固定归档不跟随上游分支自动变化。运行检查、看报告和回退都不请求网络。不会将项目、命中或凭据发给更新源。KEV 仅用于已公开利用记录的优先级排序。
 
 快照按 SHA-256 保存，校验规则数量、关键语言、目录回退和合成样例。校验和用于检测内容变化，不等同于发布者签名。更新失败后保留原版本。已有两个不同的可用快照时，用 `node bin/guard.mjs rollback` 重新验证并切回上一版。回退前先停止 `watch`，以免被下一次同步切回。规则缓存和本地报告均不随 Git 分发。
 
 ### 离线核对 GitHub 目录
 
-`coverage` 使用随工具发布的固定索引，索引仅保留上游安全编号的哈希、版本与计数。重新生成覆盖清单时使用本地有效规则快照，无需访问 GitHub。维护者单独运行的 `scripts/build_rule_index.py` 只用于联网重建固定公开索引，校验压缩包摘要后提取元数据。常规 CLI 不调用该脚本。OWASP 清单可用 `node docs/verify-owasp.mjs` 校验版本对应的条款编号和等级。
+`coverage` 使用固定编号索引核对差异，并从有效快照读取通过验证的规则和隔离记录。PHP 表列出每条候选的正反例、置信度和状态。每次更新保留现有 Registry 规则优先级和停用列表。仅在匹配条件、语言范围、路径、版本和选项都一致时合并不同编号的规则。不会加载外部脚本或运行样例代码。
+
+归档只在本地 `.local` 保存，校验 SHA-256 后在内存中读取。上游规则保留原始匹配条件和许可，补全编号的修改已注明。快照的 `community` 保存来源、样例统计及补充编号。报告的 `ruleset.community` 只保留来源和汇总，不导出规则内容。损坏归档会中止更新，不影响已通过验证的离线快照。回退到 0.2.0 的旧快照后，补充统计为空，规则数量也会恢复。测试补充包需要新版快照和对应本地归档。
+
+维护者工具 `scripts/build_rule_index.py` 和更新器共用归档版本与摘要。OWASP 清单可用 `node docs/verify-owasp.mjs` 校验版本对应的条款编号和等级。
 
 ### 离线汇总已有报告
 

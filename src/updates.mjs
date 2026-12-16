@@ -5,8 +5,9 @@ import { parseKev } from './advisories.mjs';
 import { languages, normalizeLanguage, validId, extensions } from './catalog.mjs';
 import { LOCAL, hash, atomicWrite, date, inspectPolicy, CORE_VERSION } from './engine.mjs';
 import { examples, verifyExamples } from './fixture.mjs';
-import { policies, standardFixtures,standards } from './standards.mjs';
+import { policies, standardFixtures,standards,publicRules } from './standards.mjs';
 import { inspectQuality } from './quality.mjs';
+import { mergeCommunity, matchDigest } from './community.mjs';
 
 export const PACKS=['default','security-audit','owasp-top-ten','php','javascript','typescript','react'];
 const KEV='https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
@@ -133,7 +134,63 @@ export async function locked(home,fn) {
   try {fd=openSync(file,'wx');} catch(err) {throw Error(err.code==='EEXIST'?'UPDATE_LOCKED':'UPDATE_STORAGE');}
   try {return await fn();} finally {closeSync(fd);unlinkSync(file);}
 }
-export async function refresh({home=LOCAL,get=download,verify=smoke}={}) {
+function registryOnly(snapshot) {
+  const supplements=new Set(snapshot?.community?.ids??[]);
+  return (snapshot?.rules??[]).filter(r=>!supplements.has(r.id));
+}
+function effective(rules){
+  return publicRules({rules}).filter(r=>r.metadata?.category==='security');
+}
+function keepCoverage(old,rules){
+  if(!old)return;
+  const before=effective(old.rules),after=effective(rules);
+  if(after.length<before.length*0.85)throw Error('POLICY_REGRESSION');
+  for(const lang of languages){
+    const count=list=>list.filter(r=>r.languages.some(x=>normalizeLanguage(x)===lang)).length;
+    if(count(after)<count(before)*0.85)throw Error('POLICY_LANGUAGE_GAP');
+  }
+}
+async function publish(home,old,base,merge,online,verify){
+  if(!merge&&old?.community)throw Error('POLICY_COMMUNITY_REQUIRED');
+  const next=merge?await merge(base.rules,selectPack,{online}):{rules:base.rules};
+  const rules=next.rules.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  if(new Set(rules.map(r=>r.id)).size!==rules.length)throw Error('POLICY_DUPLICATE_ID');
+  const ids=new Set(next.community?.ids??[]);
+  const existing=new Set(old?.community?.ids??[]);
+  if(next.community?.evidence?.some(row=>row.status!=='pass'&&existing.has(row.id)))
+    throw Error('POLICY_COMMUNITY_REGRESSION');
+  if(ids.size){
+    const unique=new Set(effective(rules.filter(r=>!ids.has(r.id))).map(matchDigest));
+    const extra=effective(rules.filter(r=>ids.has(r.id)));
+    if(extra.length!==ids.size)throw Error('POLICY_COMMUNITY_COUNT');
+    for(const rule of extra){
+      const key=matchDigest(rule);
+      if(unique.has(key))throw Error('POLICY_DUPLICATE_CONTENT');
+      unique.add(key);
+    }
+  }
+  keepCoverage(old,rules);
+  await verify(rules);
+  const previous=new Map((old?.rules??[]).map(r=>[r.id,matchDigest(r)]));
+  const current=new Set(rules.map(r=>r.id));
+  const body={...base,rules,...(next.community?{community:next.community}:{})};
+  return {...save(home,body),added:rules.filter(r=>!previous.has(r.id)).length,
+    changed:rules.filter(r=>previous.has(r.id)&&previous.get(r.id)!==matchDigest(r)).length,
+    removed:[...previous.keys()].filter(k=>!current.has(k)).length};
+}
+
+// Refresh an existing installation using its verified Registry and KEV data.
+// Do not advance the date of the last Registry sync or accept arbitrary files.
+export async function applyCachedCommunity({home=LOCAL,merge=mergeCommunity,verify=smoke}={}){
+  return locked(home,async()=>{
+    const old=active(home);
+    const {engine,packs,kev,kevSha256}=old;
+    return publish(home,old,{engine,packs,rules:registryOnly(old),kev,kevSha256,
+      registryDate:old.registryDate??old.checked},merge,false,verify);
+  });
+}
+
+export async function refresh({home=LOCAL,get=download,verify=smoke,merge=get===download?mergeCommunity:null}={}) {
   return locked(home,async()=>{
     const old=pointer(home)?active(home):null;
     const byId=new Map(),packs=[];
@@ -147,15 +204,13 @@ export async function refresh({home=LOCAL,get=download,verify=smoke}={}) {
     const kev=parseKev(kevData);
     const rules=[...byId.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
     if(kev.items.length<1000 || kev.date>date() || (old && (kev.date<old.kev.date||kev.items.length<old.kev.items.length)))throw Error('KEV_REGRESSION');
-    if(rules.length<500 || (old&&rules.length<old.rules.length*0.85))throw Error('POLICY_REGRESSION');
+    if(rules.length<500 || (old&&rules.length<registryOnly(old).length*0.85))throw Error('POLICY_REGRESSION');
     for(const language of ['javascript','typescript','php','kotlin','java','python','go']){
       if(!rules.some(r=>r.languages.some(x=>normalizeLanguage(x)===language)))throw Error('POLICY_LANGUAGE_GAP');
     }
-    await verify(rules);
-    const body={engine:CORE_VERSION,packs,rules,kev,kevSha256:hash(kevData)};
-    const keys=new Set(old?.rules.map(r=>r.id));
-    return {...save(home,body),added:rules.filter(r=>!keys.has(r.id)).length,
-      removed:[...keys].filter(k=>!byId.has(k)).length};
+    const registryDate=old?.registryDate&&JSON.stringify(old.packs)===JSON.stringify(packs)
+      ?old.registryDate:date();
+    return publish(home,old,{engine:CORE_VERSION,packs,rules,kev,kevSha256:hash(kevData),registryDate},merge,true,verify);
   });
 }
 export async function rollback(home=LOCAL,verify=smoke) {

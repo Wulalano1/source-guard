@@ -1,5 +1,5 @@
 import {errorLabels, exclusionLabels, safeMetrics, safeRevision} from './metrics.mjs';
-import {extensions} from './catalog.mjs';
+import {extensions,languages as knownLanguages} from './catalog.mjs';
 
 const kinds = { policy: '安全规范', quality: '代码质量', review: '需人工复核' };
 const levels = { error: '错误', warning: '警告', info: '提示' };
@@ -81,6 +81,13 @@ function project(raw, activeRules) {
 
 function normalize(report) {
   const ruleset = report?.ruleset;
+  const c=ruleset?.community;
+  const community=typeof c?.commit==='string'&&/^[a-f0-9]{40}$/.test(c.commit)&&
+    typeof c.sha256==='string'&&/^[a-f0-9]{64}$/.test(c.sha256)?{
+      commit:c.commit,sha256:c.sha256,
+      ...Object.fromEntries(['added','held','controls','sameId','conflict','sameContent','excluded'].map(k=>[k,count(c[k])])),
+      byLang:Object.fromEntries([...knownLanguages].map(k=>[k,count(c.byLang?.[k])]))
+    }:null;
   return {
     date: date(report?.date),
     engine: text(report?.engine),
@@ -90,6 +97,7 @@ function normalize(report) {
       source: source(ruleset?.source),
       mode: ruleset?.mode === 'security-only' ? 'security-only' : 'all',
       count: count(ruleset?.count),
+      registryDate:ruleset?.registryDate?date(ruleset.registryDate):null,community,
     },
     projects: list(report?.projects).map(raw => project(raw, ruleset?.count)),
     review: list(report?.review).map(item => ({
@@ -161,6 +169,10 @@ export function renderMarkdown(report) {
     `检查日期 ${date} · 引擎 ${md(engine)} · 规则版本 ${md(ruleset.version)} · ${ruleset.mode === 'security-only' ? '仅安全规则' : '全部规则'} · 规则数 ${ruleset.count ?? '未知'}`, '',
     `公开规则来源 ${md(ruleset.source)} · 快照同步或切换日期 ${ruleset.updated}`, '',
   ];
+  if(ruleset.community){
+    const c=ruleset.community;
+    lines.push('Registry 记录日期 '+(ruleset.registryDate??'未知')+' · [GitHub 社区规则 '+c.commit.slice(0,12)+'](https://github.com/semgrep/semgrep-rules/tree/'+c.commit+') · 已包含补充规则 '+c.added+' 条，另隔离 '+c.held+' 条。','');
+  }
   if (projects.length === 0) {
     lines.push('未提供代码库检查结果，无法判断覆盖范围。', '');
   } else {

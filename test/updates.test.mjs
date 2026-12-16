@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PACKS, active, download, refresh, rollback, selectPack } from '../src/updates.mjs';
+import { PACKS, active, download, refresh, rollback, selectPack, applyCachedCommunity } from '../src/updates.mjs';
 
 // No project inputs, live services, installed engine or shared cache.
 const registry = 'https://semgrep.dev/c/p/';
@@ -52,6 +52,51 @@ function fixture(home, { size = 500, offset = 0, count = 1000, day = '2001-01-02
 
 const pointer = home => path.join(home, 'current.json');
 const snapshot = (home, id) => path.join(home, 'snapshots', id + '.json');
+
+test('cached additions persist on update, are idempotent, and roll back without the archive', async t=>{
+  const home=tempHome(t);
+  const input=fixture(home);
+  const original=await refresh(input);
+  const add={...rule(5000),metadata:{category:'security'},languages:['php']};
+  const switches=[];
+  const merge=(base,parse,{online})=>{
+    switches.push(online);
+    assert.equal(base.length,500);
+    return {rules:[...base,add],community:{ids:[add.id],evidence:[{id:add.id,status:'pass'}]}};
+  };
+  const verify=async rules=>assert.equal(rules.filter(r=>r.id===add.id).length,1);
+  const next=await applyCachedCommunity({home,merge,verify});
+  assert.equal(next.previous,original.id);
+  assert.equal(next.kevSha256,original.kevSha256);
+  assert.equal(next.registryDate,original.registryDate);
+  assert.deepEqual([next.added,next.changed,next.removed],[1,0,0]);
+  assert.equal((await applyCachedCommunity({home,merge,verify})).id,next.id);
+  assert.equal((await refresh({...input,merge,verify})).id,next.id);
+  assert.deepEqual(switches,[false,false,true]);
+  const before=readFileSync(pointer(home));
+  await assert.rejects(refresh(input),/COMMUNITY_REQUIRED/);
+  await assert.rejects(applyCachedCommunity({home,merge,verify:()=>{throw Error('REJECT_MOCK');}}),/REJECT_MOCK/);
+  await assert.rejects(applyCachedCommunity({home,merge:rules=>({rules,community:{ids:[],evidence:[{id:add.id,status:'miss'}]}}),verify}),/COMMUNITY_REGRESSION/);
+  assert.deepEqual(readFileSync(pointer(home)),before);
+  assert.equal((await rollback(home,input.verify)).id,original.id);
+  assert.equal((await rollback(home,verify)).id,next.id);
+});
+
+test('duplicate supplemental rules and failed archive checks leave the pointer intact', async t=>{
+  const home=tempHome(t);
+  const input=fixture(home);
+  const old=await refresh(input);
+  const a={...rule(7000),metadata:{category:'security'}};
+  const b={...a,id:'fixture.alias'};
+  const verify=()=>assert.fail('Duplicate rules must never reach verification');
+  for(const [entries,expected] of [[[a,a],/DUPLICATE_ID/],[[a,b],/DUPLICATE_CONTENT/]]){
+    const merge=base=>({rules:[...base,...entries],community:{ids:entries.map(r=>r.id)}});
+    await assert.rejects(applyCachedCommunity({home,merge,verify}),expected);
+  }
+  await assert.rejects(applyCachedCommunity({home,merge:()=>{throw Error('UPDATE_COMMUNITY_ARCHIVE');},verify}),/ARCHIVE/);
+  assert.equal(active(home).id,old.id);
+  assert.equal(existsSync(path.join(home,'updating.lock')),false);
+});
 
 test('verified snapshots deduplicate and sort rules, pin hashes and retain the last distinct version', async t => {
   const home = tempHome(t);
