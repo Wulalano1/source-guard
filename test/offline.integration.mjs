@@ -27,6 +27,11 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
     writeFileSync(join(root,'.env'),mark);
   }
   const config=join(home,'inputs.json');
+  const composer=join(home,'service','composer.lock');
+  writeFileSync(composer,JSON.stringify({packages:[
+    {name:'slim/slim',version:'4.15.2',dist:{url:mark}},
+    {name:'illuminate/database',version:'v11.51.0'},{name:'example/'+mark,version:'dev-main'}
+  ]}));
   writeFileSync(config,JSON.stringify({projects:fixtures.map(([root])=>({name:root,root}))}));
   const out=join(home,'output');
   // Keep network access unavailable on the Node side too. The native process
@@ -100,9 +105,19 @@ test('offline CLI checks three synthetic directories and emits only sanitized me
   assert.deepEqual(sarif.runs[0].properties.coverage,security.projects[0].coverage);
   assert.equal(security.projects[0].coverage.applicable,status.byLang.typescript);
   const checklist=join(home,'coverage');
-  const cr=cli('coverage','--security-only','--out',checklist);
+  const cr=cli('coverage','--security-only','--composer',composer,'--out',checklist);
   assert.equal(cr.status,0,cr.stderr);
   const destCoverage=join(checklist,readdirSync(checklist)[0]);
+  const scope=JSON.parse(readFileSync(join(destCoverage,'php-scope.json'),'utf8'));
+  assert.deepEqual(scope.summary,data.projects[1].coverage.phpScope);
+  assert.equal(scope.details.length,status.byLang.php);
+  assert.equal(scope.summary.community.total,status.community.byLang.php);
+  assert.ok(!data.projects[0].coverage.phpScope);
+  assert.match(readFileSync(join(destCoverage,'php-scope.md'),'utf8'),/slim\/slim 4\.15\.2/);
+  for(const n of readdirSync(destCoverage))assert.ok(!readFileSync(join(destCoverage,n),'utf8').includes(mark));
+  writeFileSync(composer,mark);
+  assert.equal(cli('coverage','--composer',composer,'--out',checklist).status,2);
+  assert.equal(readdirSync(checklist).length,1);
   assert.match(readFileSync(join(destCoverage,'coverage.md'),'utf8'),/GitHub 社区规则目录/);
   assert.match(readFileSync(join(destCoverage,'review.md'),'utf8'),/369 项人工核对/);
   for(const n of readdirSync(selectedDir)){

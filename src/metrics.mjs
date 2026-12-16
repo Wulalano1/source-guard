@@ -1,5 +1,6 @@
 import { describe, extensions, languages, riskCategories, supports } from './catalog.mjs';
 import { sdkRules } from './sdk.mjs';
+import { safePhpScope } from './php-scope.mjs';
 
 // Count directories once at the boundary. Never descend into an excluded tree
 // to estimate file counts. Never export arbitrary extensions or rejected names.
@@ -93,7 +94,9 @@ const rows = values => Array.isArray(values)?values:[];
 const categoryNames = new Set([...riskCategories, '代码规范','其他安全类别','代码缺陷',...sdkRules.map(r=>r.category)]);
 export function safeMetrics(m){
   if(!m||!Array.isArray(m.languages)||!Array.isArray(m.categories))return null;
+  const phpScope=safePhpScope(m.phpScope);
   return {
+    ...(phpScope?{phpScope}:{}),
     applicable:number(m.applicable),
     engine:fields(m.engine,['batches','errors','skippedRules','affectedFiles']),
     types:safeMap(m.types,k=>Object.hasOwn(extensions,k),row=>fields(row,['files','checked'])),

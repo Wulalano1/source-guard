@@ -4,8 +4,9 @@ import { sdkRules } from './sdk.mjs';
 import { selectRules } from './ruleset.mjs';
 import { compareCatalog } from './baseline.mjs';
 import { communitySummary } from './community.mjs';
+import { renderPhpScope } from './php-scope.mjs';
 
-export function coverage(b,options) {
+export function coverage(b,options,phpSummary) {
   const selection=selectRules(b,options);
   const {rules,quality,mode,count,sourceRules,excludedRules,localPolicyRules}=selection;
   const counts=new Map();
@@ -37,6 +38,7 @@ export function coverage(b,options) {
     const js=['javascript','typescript'].includes(lang);
     lines.push('| '+lang+' | '+(rules.filter(r=>supports(r,lang)).length+(js?sdkRules.length:0))+' | '+(js?quality.length:0)+' |');
   }
+  if(phpSummary)lines.push('',renderPhpScope(phpSummary,'##'),'','[PHP 逐条归类](./php-scope.md)');
   const baseline=compareCatalog(selection);
   const supplement=communitySummary(b);
   if(supplement){

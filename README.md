@@ -61,6 +61,20 @@ node bin/guard.mjs scan --config .\projects.local.json
 
 默认输出到工具目录下的 `reports/<日期>-<随机后缀>/`。可用 `--out` 指定本地父目录。不要放到自动同步或对外公开的位置。检查不会执行目标项目代码、安装项目依赖、提交改动或访问线上接口。
 
+### 按 PHP 框架核对规则
+
+0.3.1 可以用一个本地 `composer.lock` 核对 PHP 安全规则的适用条件。以下命令只读取指定的依赖清单和本机规则资料，不遍历业务目录，不启动 Semgrep、Composer 或项目脚本。
+
+```powershell
+node bin/guard.mjs coverage --security-only --composer ".\service\composer.lock"
+```
+
+将路径换成对应服务的锁文件。只解析不超过 8 MiB 的 UTF-8 JSON，按 `packages` 统计生产依赖，忽略 `packages-dev`、下载地址和仓库配置。报告只列出预先指定的框架与组件名称和数字版本。指定文件不可用时返回 2，不生成推测结果。
+
+普通源码报告遇到 PHP 文件时也会附上这份统计。项目内只有一份可用锁文件、且所有候选 PHP 文件都在它所在的目录树下时才关联依赖。多服务仓库可以逐个传入锁文件核对。缺少依据时框架规则标为待确认。JSON 和 SARIF 的 `coverage.phpScope` 分别给出安全规则总计和其中的 GitHub 补充数量。
+
+例如，Slim 4 单独使用 Eloquent 时，快照 `55e1f51bcd411bfd` 的 64 条 PHP 规则中有 38 条通用、2 条取决于代码写法、24 条未见对应依赖。[逐组说明和 GitHub 调研](docs/安全规则库调研.md#slim-4-与独立-eloquent)。估算仅用于解释报告，原有规则、命中和退出条件保持不变。
+
 ## 结果怎么判断
 
 先看检查状态，再看每条规则涉及的文件和代码。源码命中是一条待核实的线索。置信度指代码写法与规则的匹配把握。生产环境是否受影响还取决于实际配置、部署入口、数据来源和权限边界。
@@ -71,6 +85,7 @@ node bin/guard.mjs scan --config .\projects.local.json
 | `report.json` | 结构化结果，含项目名、相对路径和错误码，便于内部处理 |
 | `report.sarif` | SARIF 2.1.0 格式，供本地编辑器查看。每个项目单独一组，列号使用 UTF-16 |
 | `coverage.md` | 由 `coverage` 生成，列出类别、语言、来源和 GitHub 社区目录重合数 |
+| `php-scope.md`、`php-scope.json` | 指定 `coverage --composer` 后生成，逐条列出 PHP 安全规则的来源、规则组和适用条件 |
 | `review.md` | 随 `coverage` 生成的 OWASP 人工核对表，供单独记录证据 |
 | `failure.md`、`failure.json` | 本地规则快照缺失、校验失败或引擎隔离失败时记录中止阶段，未提供的计数均为未知 |
 

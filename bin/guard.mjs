@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { ROOT, LOCAL, date, CORE_VERSION, installEngine } from '../src/engine.mjs';
 import { scan, exitStatus, renderMarkdown, renderSarif, prioritize } from '../src/index.mjs';
 import { refresh, rollback, active, smoke } from '../src/updates.mjs';
-import { localPath, readLocal } from '../src/source.mjs';
+import { localPath, readLocal, readComposerLock } from '../src/source.mjs';
 import { languages,supports } from '../src/catalog.mjs';
 import { selectRules } from '../src/ruleset.mjs';
 import { sdkRules } from '../src/sdk.mjs';
@@ -14,6 +14,7 @@ import { examples, verifyExamples } from '../src/fixture.mjs';
 import { coverage } from '../src/coverage.mjs';
 import { summarizeExternal, renderExternal } from '../src/external.mjs';
 import { communitySummary } from '../src/community.mjs';
+import { phpScope, renderPhpDetails } from '../src/php-scope.mjs';
 
 const help=[
  'Source Guard · 本地源码检查',
@@ -22,7 +23,8 @@ const help=[
  '  watch [--hours 12]              前台定期更新，停止进程即停止更新',
  '  status [--security-only]        查询版本和启用的规则数',
  '  doctor | rollback               离线自检、回退上一版',
- '  coverage [--security-only] [--out 目录]  按语言和风险类别列出覆盖范围',
+ '  coverage [--security-only] [--composer <composer.lock>] [--out 目录]',
+ '  --composer  仅利用本地生产依赖估算 PHP 安全规则适用范围，不检查项目源码。',
  '  demo [--security-only] [--out 目录]      只检查合成示例',
  '  scan [--security-only] --root <目录> [--root <目录> ...] [--out 目录]',
  '  scan [--security-only] --config <项目清单> [--fail-on never|error|warning]',
@@ -43,6 +45,7 @@ const errors={
  PROJECT_LIST:'项目清单为空、重名或超出数量上限。',
  OFFLINE_ONLY:'更新命令不能接收项目和报告参数。',
  INVALID_EXTERNAL_REPORT:'外部报告格式不受支持或统计不一致，需使用本地 UTF-8 JSON 或内嵌结果的 SARIF 2.1.0。',
+ INVALID_COMPOSER_LOCK:'需要本地 composer.lock 文件，须包含有效的生产依赖列表且不超过 8 MiB。',
  USAGE:'命令或参数无效，请执行 help。',
  DEMO_FAILED:'示例检查未通过，未确认当前引擎可用。'
 };
@@ -118,7 +121,7 @@ async function main(){
   const [cmd='help',...args]=process.argv.slice(2);
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
   const allowed={setup:['python','engine'],update:[],watch:['hours'],status:['security-only'],doctor:[],rollback:[],
-    coverage:['out','security-only'],scan:['scope','root','config','out','fail-on','security-only'],
+    coverage:['out','security-only','composer'],scan:['scope','root','config','out','fail-on','security-only'],
     demo:['out','security-only'],prioritize:['input','out'],summarize:['input','out']};
   if(!Object.hasOwn(allowed,cmd))throw Error('USAGE');
   let opts;
@@ -148,9 +151,20 @@ async function main(){
     }
     case 'demo':demo(opts.out,ruleOptions);return;
     case 'coverage':{
-      const body=coverage(active(),ruleOptions);
+      const snapshot=active();
+      let scope;
+      if(opts.composer!==undefined){
+        const manifest=readComposerLock(opts.composer);
+        scope=phpScope(selectRules(snapshot,ruleOptions).rules,manifest,snapshot.community?.ids);
+      }
+      const body=coverage(snapshot,ruleOptions,scope?.summary);
       const review=readFileSync(path.join(ROOT,'docs','OWASP-核对清单.md'),'utf8');
       const dest=path.join(prepareOutput(opts.out),'coverage.md');
+      if(scope){
+        const dir=path.dirname(dest);
+        writeFileSync(path.join(dir,'php-scope.md'),renderPhpDetails(scope,snapshot),{flag:'wx',mode:0o600});
+        writeFileSync(path.join(dir,'php-scope.json'),JSON.stringify({snapshot:snapshot.id.slice(0,16),...scope},null,2),{flag:'wx',mode:0o600});
+      }
       writeFileSync(path.join(path.dirname(dest),'review.md'),review,{flag:'wx',mode:0o600});
       writeFileSync(dest,body,{flag:'wx',mode:0o600});
       console.log('覆盖清单 '+dest);return;

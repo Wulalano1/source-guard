@@ -9,6 +9,7 @@ import { newMetrics, exclude, candidate, recordEngine, finishMetrics } from './m
 import { readRevision } from './revision.mjs';
 import pkg from '../package.json' with {type:'json'};
 import { communitySummary } from './community.mjs';
+import { parseComposer, phpScope } from './php-scope.mjs';
 
 const skipFolders=new Map(Object.entries({
   dependency:['node_modules','vendor','pods','venv','third_party'],
@@ -37,7 +38,50 @@ export function readLocal(name,limit=32*1024*1024){
   return data;
 }
 
-export function* sourceFiles(directory, stats) {
+export function readComposerLock(name) {
+  try{
+    const file=localPath(name);
+    if(path.basename(file)!=='composer.lock')throw Error('INVALID_COMPOSER_LOCK');
+    // Do not follow an intermediate junction to a different tree or a remote share.
+    let dir=path.parse(file).root;
+    const parts=file.slice(dir.length).split(path.sep);
+    for(const part of parts.slice(0,-1)){
+      if(part.includes(':'))throw Error('INVALID_COMPOSER_LOCK');
+      dir=path.join(dir,part);
+      const stat=fs.lstatSync(dir);
+      if(!stat.isDirectory()||stat.isSymbolicLink())throw Error('INVALID_COMPOSER_LOCK');
+    }
+    return parseComposer(readLocal(file,8*1024*1024));
+  }catch{throw Error('INVALID_COMPOSER_LOCK');}
+}
+
+// Keep file names out of the coverage object. Do not merge unrelated applications.
+function phpMetadata(){
+  let lock,common,ambiguous=false;
+  return {
+    observe(base,rel,name,lang){
+      if(name==='composer.lock'){
+        if(lock)ambiguous=true;
+        else lock={base,rel};
+      }
+      if(lang!=='php')return;
+      if(common===undefined)common=rel;
+      while(common&&common!==rel&&!rel.startsWith(common+path.sep)){
+        const parent=path.dirname(common);
+        common=parent==='.'?'':parent;
+      }
+    },
+    manifest(){
+      if(!lock)return {state:'missing'};
+      if(ambiguous)return {state:'multiple'};
+      if(lock.rel&&common!==lock.rel&&!common?.startsWith(lock.rel+path.sep))return {state:'unrelated'};
+      try{return readComposerLock(path.join(lock.base,lock.rel,'composer.lock'));}
+      catch{return {state:'invalid'};}
+    }
+  };
+}
+
+export function* sourceFiles(directory, stats, observe) {
   const base=localPath(directory);
   let canonical;
   try {
@@ -63,6 +107,7 @@ export function* sourceFiles(directory, stats) {
       }
       if(!item.isFile()||generated.test(n)){exclude(stats,item.isFile()?'generated':'special',item);continue;}
       const ext=extension(n);
+      if(n==='composer.lock'||extensions[ext]==='php')observe?.(canonical,rel,n,extensions[ext]);
       if(!Object.hasOwn(extensions,ext)){exclude(stats,'unsupported',item,ext);continue;}
       stats.files++;
       candidate(stats,ext);
@@ -134,7 +179,8 @@ export function checkProject({name,root},snapshot,engine=inspectPolicy,selection
     if(batch.length)checkBatch(batch,p,selection,engine);
     batch=[];bytes=0;
   };
-  for (const f of sourceFiles(root,p)){
+  const metadata=phpMetadata();
+  for (const f of sourceFiles(root,p,metadata.observe)){
     const size=Buffer.byteLength(f.content);
     if(batch.length>=1200 || bytes+size>maxBatch)flush();
     batch.push(f);bytes+=size;
@@ -142,6 +188,8 @@ export function checkProject({name,root},snapshot,engine=inspectPolicy,selection
   flush();
   p.skipped=p.files-p.checked;
   finishMetrics(p,selection);
+  if(p.coverage.languages.some(row=>row.language==='php'))
+    p.coverage.phpScope=phpScope(selection.rules,metadata.manifest(),snapshot.community?.ids).summary;
   p.findings.sort((a,b)=>a.path.localeCompare(b.path)||a.line-b.line||a.column-b.column||a.ruleId.localeCompare(b.ruleId));
   return p;
 }

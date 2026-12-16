@@ -1,4 +1,5 @@
 import {errorLabels, exclusionLabels, safeMetrics, safeRevision} from './metrics.mjs';
+import {renderPhpScope} from './php-scope.mjs';
 import {extensions,languages as knownLanguages} from './catalog.mjs';
 
 const kinds = { policy: '安全规范', quality: '代码质量', review: '需人工复核' };
@@ -141,6 +142,7 @@ function scopeDetails(lines,p) {
       n(l.applicable),n(l.findings),types||'—'].join(' | ')+' |');
   }
   if(!m.languages.length)lines.push('| 无候选文件 | 0 | 0 | 0 | 0 | 0 | — |');
+  if(m.phpScope)lines.push('',renderPhpScope(m.phpScope));
   lines.push('','### 检查完整性','',
     '引擎返回 '+n(e.batches)+' 个批次，记录错误 '+n(e.errors)+' 次，可定位到 '+n(e.affectedFiles)+' 个文件，跳过规则 '+n(e.skippedRules)+' 次。跨批次重复的错误和跳过记录按次统计。','');
   for(const [code,total] of Object.entries(m.errors))lines.push('- '+errorLabels[code]+'　'+n(total)+' 次');
