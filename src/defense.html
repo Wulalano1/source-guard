@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-__SHA__'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Source Guard 安全检查工具</title>
+<style>__SHARED__
+body{background:#f3f6f7}header{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px;color:#114a48;font-weight:700}header b{font-size:20px;letter-spacing:-.5px}header span{border:1px solid #bfded5;border-radius:30px;background:#e6f4ef;padding:4px 13px;font-size:13px}header svg{vertical-align:middle;margin-right:9px}
+form,details{background:#fff;border:1px solid #d6e1e1;padding:21px 23px;border-radius:12px;margin:20px 0}fieldset{border:0;margin:0;padding:0;min-width:0}.inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px;margin-bottom:20px}
+.picker{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:16px;background:#f7fafa;border:1px solid #e0e8e9;border-radius:8px}.picker small{min-height:45px}.picker output{max-width:100%;overflow-wrap:anywhere;color:#34505a;font-size:13px}.picker input{width:1px;height:1px;position:absolute;opacity:0}.picker input:focus-visible+label{outline:3px solid #498e9d;outline-offset:3px}
+label,button{font:inherit;font-size:14px;font-weight:600;color:#155751;background:white;border:1px solid #adcdca;padding:7px 15px;border-radius:7px;cursor:pointer}label:hover,button:hover{background:#eff9f7}button:disabled{opacity:.48;cursor:default}#start{background:#11675c;color:white;border-color:#11675c}#state{margin-left:12px;color:#36555d;font-size:14px}
+#actions:not([hidden]){display:flex;flex-wrap:wrap;gap:10px}details{font-size:14px;color:#37515a;padding:14px 22px}summary{cursor:pointer;font-weight:600}li{margin:7px 0}footer{margin:25px 0;color:#587075;font-size:13px}@media(max-width:760px){.inputs{grid-template-columns:1fr}.picker small{min-height:auto}.picker{padding:12px}form{padding:12px}}
+.launch{background:#fff;border:1px solid #cbdedb;border-radius:16px;padding:clamp(18px,4vw,36px);margin-bottom:15px}
+.launch h1{font-size:30px;margin:8px 0}.launch p{font-size:16px;line-height:2}.launch strong{font-family:Consolas,"Microsoft YaHei",monospace;color:#0e5850;background:#e1f1ec;padding:4px 8px;border-radius:5px}
+.eyebrow{font-size:13px;font-weight:600;color:#1a6a60;letter-spacing:.05em}.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:26px}.flow div{padding:18px 20px;background:#f3f7f7;border-radius:9px}.flow span{color:#24746a;font:600 14px Consolas,monospace}.flow b,.flow small{display:block}.flow b{margin-top:7px}
+#controls{border:none;padding:0;margin-bottom:5px}.extra{padding:12px 15px}.extra .inputs{margin:12px 0 0}.picker small{min-height:0}
+summary:focus-visible{outline:2px solid #24746a}summary{font-weight:600}@media(max-width:720px){.flow{grid-template-columns:1fr}.flow span{float:left;margin-right:10px;padding-top:4px}.flow b{margin:0}.flow small{margin-left:26px}.flow div{padding:13px}}
+</style>
+</head><body><main>
+<header><b><svg viewBox="0 0 24 24" width="29" height="30" fill="none" aria-hidden="true"><path d="M12 2 3 5v6c0 5.5 5 9.5 9 11 4-1.5 9-5.5 9-11V5Z" fill="#11675c"/><path d="m7 11 3.5 3.5L17 8" stroke="#fff" stroke-width="2"/></svg>Source Guard</b><span>仅在本机运行</span></header>
+<section class="launch noprint">
+<span class="eyebrow">Windows 离线安全检查工具</span>
+<h1>主动安全检查</h1>
+<p>双击同目录的 <strong>主动检查.cmd</strong>。请先在完整工具根目录填写 <strong>active.local.json</strong>。每次启动都会重新调用本地 Semgrep CE 和 Trivy，核对配置并生成本次中文报告。</p>
+<div class="flow"><div><span>01</span><b>自动识别本地仓库</b><small>无需逐个选目录</small></div><div><span>02</span><b>核对配置和报告</b><small>本次不重新执行双引擎</small></div><div><span>03</span><b>查看安全检查汇总</b><small>只在本地保存 HTML 和 JSON</small></div></div>
+</section>
+<p class="note noprint">本页用于手动核对配置和日志，浏览器无法自动读取本机项目。主动检查需要完整工具和本机离线数据。报告保存在工具根目录的 reports 文件夹。</p>
+<details class="noprint" id="manual"><summary>手动审查其他目录或日志</summary>
+<form id="controls" class="noprint"><fieldset id="fields">
+<div class="inputs">
+<div class="picker"><b>仓库快照</b><small>检查配置内容、采集管道和关键文件摘要。</small><input id="folder" type="file" webkitdirectory multiple><label for="folder">选择本地目录</label><output id="folderName"></output></div>
+</div><details class="extra" id="extras"><summary>可选材料 · 变更对比和访问日志</summary><div class="inputs">
+<div class="picker"><b>可信基准（可选）</b><small>只对照同一仓库、同一范围的已审批清单。</small><input id="baseline" type="file" accept=".json"><label for="baseline">选择基准 JSON</label><output id="baselineName"></output></div>
+<div class="picker"><b>访问日志（可选）</b><small>一份脱敏的 JSON Lines 文件，每行包含整数 status。</small><input id="log" type="file" accept=".jsonl,.ndjson,.log"><label for="log">选择访问日志</label><output id="logName"></output></div>
+</div></details><button type="button" id="start" disabled>开始手动审查</button>
+<button type="button" id="reset">清空</button><span role="status" id="state"></span></fieldset></form></details>
+<div class="noprint" id="actions" hidden><button id="report">保存离线报告</button><button id="review">导出结果 JSON</button><button id="candidate">另存候选基准</button><button id="print">打印 / 存为 PDF</button></div>
+<section id="result"></section>
+<details class="noprint"><summary>手动审查说明</summary><ol>
+<li>在 Chrome 或 Edge 中打开本文件，选择本地项目。浏览器可能将目录选择提示为“上传”，此页面没有服务器连接。请勿选择网络盘。</li>
+<li>首次选好目录后直接点“开始手动审查”。如需对比变更，在可信副本上生成候选基准。核对审批记录后保存在仓库外的受控位置。之后选择相同目录和已批准基准，检查新增、缺失及变化。候选文件不会自动获得信任。</li>
+<li>按生产要求核对 Dockerfile 基础镜像、systemd 服务权限、容器权限、隔离、日志、镜像版本、分发开关与中间件登记，以及同目录采集模板。其他关键文件仅核对摘要。不会执行项目脚本、读取 .env、修改仓库或连接服务器。</li>
+<li>报告包含相对文件名和汇总信息，分享前核对范围。日志只统计状态码。此页面不含 Semgrep、Trivy 或主机检测。</li>
+</ol></details>
+<footer>Source Guard　__VERSION__　请将报告和基准保存在审查目录之外。</footer>
+<noscript>请在允许本地 JavaScript 的浏览器中打开。</noscript>
+</main><script>__SCRIPT__</script></body></html>

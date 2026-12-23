@@ -35,7 +35,9 @@ renv.lock conan.lock vcpkg.json dockerfile containerfile
 _SENSITIVE = re.compile(
     r"(?:^|[._-])(?:credentials?|secrets?|private[._-]?keys?|passwords?|tokens?|keystores?|"
     r"service[._-]?account|kubeconfig|api[._-]?keys?)(?:[._-]|$)")
-_GENERATED = re.compile(r"(?:\.d\.[cm]?ts|\.(?:spec|test|generated|min|bundle)\.[^.]+|\.g\.cs)$")
+_GENERATED = re.compile(
+    r"(?:\.d\.[cm]?ts|\.(?:spec|test|generated|min|bundle)\.[^.]+|\.g\.cs|"
+    r"(?:^|[._-])(?:api[-_]?docs?|swagger|redoc)(?:[._-][^.]*)?\.html)$")
 _DEVICE = re.compile(r"^(?:con|aux|prn|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])(?:\.|$)", re.I)
 # Reparse points, offline files and cloud placeholders with recall on open/data access.
 _UNSAFE = stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000

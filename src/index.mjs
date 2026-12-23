@@ -8,13 +8,13 @@ export const providers=Object.freeze({
   source:Object.freeze({enabled:true,run:scanSource}),
   server:Object.freeze({enabled:false})
 });
-export function scan(projects,{scope='source',securityOnly=false}={}){
+export function scan(projects,{scope='source',securityOnly=false,onProgress}={}){
   if (!Object.hasOwn(providers,scope)||!providers[scope].enabled)throw Error('SCOPE_DISABLED');
   const snapshot=active();
   validateProjectList(projects);
   requireLocal(projects.map(p=>p.root));
-  const report=providers[scope].run(projects,snapshot,undefined,{securityOnly});
-  return attachTrivy(report,projects,snapshot);
+  const report=providers[scope].run(projects,snapshot,undefined,{securityOnly,onProgress});
+  return attachTrivy(report,projects,snapshot,{onProgress});
 }
 export {exitStatus} from './source.mjs';
 export {renderMarkdown,renderSarif} from './report.mjs';

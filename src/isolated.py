@@ -162,9 +162,16 @@ def check_sources(job):
         if document['version'] != '1.189.0':
             raise RuntimeError("Unexpected engine")
         scanned = [handles[f] for f in document["paths"]["scanned"]]
-        invalid = {handles[e['location']['path']] for e in document.get('errors', [])
+        def _is_partial_warn(err):
+            et = err.get("error_type")
+            kind = et[0] if isinstance(et, list) and et else et
+            return err.get("severity") == "warn" and kind == "PartialParsing"
+        raw_errors = document.get("errors", [])
+        hard_errors = [e for e in raw_errors if not _is_partial_warn(e)]
+        partial_warnings = len(raw_errors) - len(hard_errors)
+        invalid = {handles[e['location']['path']] for e in hard_errors
                    if (e.get('location') or {}).get('path') in handles}
-        engine_errors = len(document.get("errors", []))
+        engine_errors = len(hard_errors)
         skipped_rules = len(document.get("skipped_rules") or [])
         events = []
         lines = {}
@@ -186,7 +193,7 @@ def check_sources(job):
             events.append([index, match['check_id'], line, 1+len(prefix.encode('utf-16-le'))//2])
         return {"issues": events, "scanned": scanned, "invalid": sorted(invalid),
                 "errors": engine_errors + skipped_rules, "engineErrors": engine_errors,
-                "skippedRules": skipped_rules}
+                "skippedRules": skipped_rules, "partialWarnings": partial_warnings}
     finally:
         cleanup(box)
 

@@ -1,12 +1,67 @@
 # Source Guard
 
-Source Guard 在开发机上离线检查一个或多个本地源码目录，输出中文报告。各类服务共用同一套工具和报告格式。当前只提供 Windows x64 版。
+Source Guard 是离线安全检查工具，在开发机上核对本地项目，输出中文报告。各类服务共用同一套工具和报告格式。当前只提供 Windows x64 版。
 
-0.8.0 可根据本地源码和依赖文件生成[业务风险核对清单](#业务风险核对清单)。每个项目单独识别功能，列出适用性、判断依据、责任方和人工核对进度。业务测试由开发人员按需在项目中编写，工具不会执行项目代码。
+0.13.0 的[主动安全检查](#主动安全检查)按本机 `active.local.json` 清单实时调用 Semgrep CE 和 Trivy 双引擎，并在同一份中文报告里展示本次源码安全检查、依赖/配置/凭据检查与专项配置核对结果，不再汇总历史报告。
 
-仓库检查同时运行 Semgrep CE 和 Trivy。前者检查自研源码，后者检查依赖公告、配置风险和疑似凭据。两个引擎使用各自的本地数据，在同一份中文报告里分开计数。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
+可根据本地源码和依赖文件生成[业务风险核对清单](#业务风险核对清单)。每个项目单独识别功能，列出适用性、判断依据、责任方和人工核对进度。业务测试由开发人员按需在项目中编写，工具不会执行项目代码。
+
+`scan` 与主动检查共用同一套 Semgrep CE + Trivy 双引擎离线扫描能力。`scan` 适合命令行单次扫描并导出 Markdown、SARIF 2.1.0 和 Word 审查表；主动检查则适合通过 `主动检查.cmd` 一键对 `active.local.json` 中的全部项目执行仅安全规则双引擎扫描 + 专项配置核对，并同步输出汇总页 `defense.html` 与交互筛选版 `review.html`。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
 
 从 0.3.x 升级时先运行一次 `node bin/guard.mjs update --trivy-only`，再用 `doctor` 离线自检。首次需要下载官方 Windows 版 Trivy、漏洞库和配置规则包。请给本机临时目录预留至少 4 GiB 空间。参见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。
+
+## 主动安全检查
+
+**Windows 主动检查**　直接双击根目录的 `主动检查.cmd`（或命令行运行 `npm run active`）。工具会按 `active.local.json` 中的本地项目清单，实时执行专项配置核对并调用 Semgrep CE + Trivy 双引擎离线扫描，期间实时输出各项目扫描进度与耗时；完成后在 `reports/<日期>-xxxxxx/` 生成并自动打开本次中文汇总页 `defense.html`，同时保存 `defense.json` 与支持按项目筛选、关键词搜索及折叠详情的交互版 `review.html`。不会执行项目脚本、联网或改动仓库。
+
+**项目清单配置**　主动检查只读取根目录的 `active.local.json`（首次运行若不存在会自动从 `active.example.json` 复制）。你可以手工维护，也可以一键自动发现 `../audit`（或指定目录）下的全部直属 Git 仓库并刷新清单：
+
+```powershell
+npm run sync:active
+# 或指定其他父目录：
+node scripts/sync-active-projects.mjs "D:\work\audit"
+```
+
+清单格式为 `{"projects":[{"name":"frontend-app","type":"pc","root":"D:\\work\\audit\\frontend-app"}]}`（1 至 100 个本地目录，名称和路径不能重复）。指定其他清单可加 `--config`。没有适用专项配置的仓库显示“无适用项”，但仍会正常执行 Semgrep 与 Trivy 扫描。
+
+**双引擎实时扫描、基线对比与误报豁免**
+- 主动检查默认以仅安全规则模式实时调用 Semgrep CE 与 Trivy，不汇总历史 `report.json`。
+- `defense.html` 顶部提供 Trivy 危急/高危/中低危、CISA KEV 已利用漏洞与源码错误/警告统计卡片，并附带 `review.html` 交互筛选页直达链接。
+- **自动基线对比**：每次主动检查会自动对比 `reports` 中最近一次完整的 `defense.json`，在报告顶部和每条命中上标出 **本次新增 / 存量 / 已修复 / 已豁免**，便于聚焦本次代码变更引入的新风险。
+- **误报与已受理风险豁免**：可复制根目录的 `suppressions.example.json` 为 `suppressions.local.json`（已被 `.gitignore` 忽略），按报告中显示的 16 位 `指纹`（或 `project + rule`）登记豁免原因、责任人与有效期 `expires`（`YYYY-MM-DD`）。已豁免项会在报告底部单列审计，到期后自动恢复告警。
+- **门禁参数**：定时巡检或 CI 可传入 `--fail-on never|warning|error` 控制退出码（默认有任意命中即返回 1）。
+- 源码栏保留安全规则级别，Trivy 按依赖漏洞、配置、疑似凭据分别统计，两套分级体系分开计数、不直接相加。漏洞库日期距本次检查达到两个自然日即提示需要更新（可双击 `更新离线规则库.cmd` 或运行 `npm run update`）。
+- 引擎缺失、返回不完整或部分目录不可读时返回退出码 2，报告中明确标示未完成，不会将未扫到的项目判为通过。只做专项配置核对可用 `--active --config-only`。
+
+**定时执行**　在源码版运行 `node bin/guard.mjs defense --active`（或 `npm run active`），不打开浏览器。需要自动显示报告可加 `--open`（Windows）。无参数执行 `defense` 也会使用主动检查。
+
+**手动审查**　单独选择其他目录、基准或脱敏日志时，打开 `Source-Guard.html` 展开手动审查。浏览器本身不能直接读取本机项目。可使用以下命令单独处理材料。
+
+```powershell
+node bin/guard.mjs defense --root "D:\Review\snapshot" --out "D:\Review\reports" --report-only
+node bin/guard.mjs defense --root "D:\Review\snapshot" --baseline "D:\Review\approved.json"
+node bin/guard.mjs defense --input "D:\Review\access.jsonl"
+```
+
+第一条命令只生成 `defense.html` 和 `defense.json`。浏览器版与脚本版使用相同规则。
+
+| 范围 | 按内容核对 | 需要进一步确认 |
+| --- | --- | --- |
+| Compose | 特权模式、全部 Linux 能力、显式关闭隔离或提权限制 | 共享宿主命名空间、根用户、关闭容器日志、镜像版本与摘要 |
+| Dockerfile | 外部基础镜像是否注明版本或摘要 | 构建参数、实际构建摘要和多阶段构建的复杂写法 |
+| systemd 服务单元 | 服务运行身份与 NoNewPrivileges 声明 | 实际服务身份和单元覆盖配置 |
+| Webman 主分发和轻量分发 | 调试开关、全局分发入口、已登记的 IP 防护及流量控制开关 | 组件顺序、容量和速率、登录保护、最终环境值 |
+| 同目录挂载的 Collector | 管道引用的组件能否在当前文件对应 | 外部合并、实际采集及上报记录 |
+
+按生产要求检查每份本地模板，不推断实际部署。主分发约定 IpBan、LeakyBucket、Throttle 在 Dispatch 前各登记一次，轻量分发独立核对 DispatchLite。阈值、开关和中间件声明无法证明业务逻辑生效。只解析直接声明和可识别的返回数组，不执行 PHP、不读取 `.env`、不拼接外部配置。旧基准未包含新增的分发配置时仅提示范围扩展。
+
+- 手动审查省略 `--report-only` 时额外生成的 `candidate.json` 是**候选清单**。审核副本来源、提交、审批和清单范围后，将认可的基准保存在仓库外受控位置。不要自动批准新基准。比对的是文件原始字节，换行变化也会产生差异。
+- 手动审查对网关、编排、分发中间件、发布工作流、采集和安装脚本、系统服务文件、依赖声明及锁文件计算 SHA-256。上表以外的关键文件仅对比摘要。
+- 可选导入单个脱敏访问日志文件（UTF-8 JSON Lines，每行至少包含整数 `status`）。401/403、429、5xx 只按整份文件统计复核信号，不根据比例认定入侵。建议使用同一入口、同一业务范围的样本。
+- 输出在独立子目录中。**0** 表示无待审事项，仍可能缺证据。**1** 表示有配置问题、人工复核项、文件变化或日志占比提示。**2** 表示输入错误、资料不齐或检查不完整。指定 `--open` 时，生成或打开失败返回 **3**。未完整读取时不签发候选清单。日志和清单均保留在本机，报告含相对路径，分享前确认范围。
+- 用现有任务调度器重复运行同一命令即可复核本地副本。工具不拉取代码、不自动建任务、不存登录凭据。请勿将计划任务指向始终不更新的快照并据此判断线上状态。
+
+维护者安装锁定的开发依赖后运行 `npm run build:defense`，在 `dist/Source-Guard` 生成可独立使用的 HTML 和 Node 脚本。Windows 便携包可额外带经校验的 Node 运行时和许可。完整范围、限制及使用方法见[便携版说明](scripts/portable/README.txt)。此模块独立于 `scan`，不包含 Semgrep 和 Trivy，不计入漏洞数量。
 
 ## 从这里开始
 

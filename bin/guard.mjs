@@ -24,7 +24,10 @@ import { projectChecklist } from '../src/checklist.mjs';
 import { renderChecklists } from '../src/report.mjs';
 
 const help=[
- 'Source Guard · 本地源码检查',
+ 'Source Guard · 离线安全检查工具',
+ '  defense [--active [--config-only] [--config 本地项目清单.json] [--out 目录] [--open]]  按指定的本地项目清单调用 scan，仅输出本次安全检查结果',
+ '  defense --root <本地目录> [--baseline 可信基准.json] [--input 访问日志.jsonl] [--out 目录] [--report-only]',
+ '  defense --input <访问日志.jsonl> [--out 目录]  仅复核离线材料，不运行项目或更改基准',
  '  setup --python <python.exe> --engine <CE 目录>   固定本机引擎',
  '  update [--trivy-only]           更新 Trivy 漏洞库、配置规则、Registry 和 KEV',
  '  watch [--hours 6] [--trivy-only] 前台立即更新，此后默认每 6 小时再检查一次',
@@ -192,6 +195,11 @@ async function updateData(only){
 async function main(){
   const [cmd='help',...args]=process.argv.slice(2);
   if(cmd==='--help'||cmd==='help'){console.log(help);return;}
+  if(cmd==='defense'){
+    const {defenseCLI}=await import('../src/defense-cli.mjs');
+    const {currentScan}=await import('../src/defense-evidence.mjs');
+    process.exitCode=await defenseCLI(args,ROOT,(projects,opts)=>currentScan(projects,scan,opts));return;
+  }
   const allowed={setup:['python','engine'],update:['trivy-only'],watch:['hours','trivy-only'],'watch-status':[],'stop-watch':[],status:['security-only'],doctor:[],rollback:['trivy-only'],
     coverage:['out','security-only','composer'],scan:['scope','root','config','type','out','fail-on','security-only'],
     demo:['out','security-only'],prioritize:['input','out'],review:['input','out'],summarize:['input','out'],

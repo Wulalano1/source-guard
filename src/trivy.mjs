@@ -49,12 +49,15 @@ function relative(value){
   if(typeof value!=='string'||/[:\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value))return null;
   return value.split('/').some(s=>!s||s==='.'||s==='..')?null:value;
 }
-export function attachTrivy(report,projects,snapshot,{pointer=trivyPointer,bridge=runTrivy}={}){
+export function attachTrivy(report,projects,snapshot,{pointer=trivyPointer,bridge=runTrivy,onProgress}={}){
   let p,error;
   try{p=pointer().current;}
   catch(e){error=e.message==='TRIVY_DB_MISSING'?e.message:'TRIVY_DB_INVALID';}
   const kev=new Set(snapshot.kev.items.map(entry=>entry.id));
+  const notify=typeof onProgress==='function'?onProgress:null;
   for(const [i,project] of report.projects.entries()){
+    notify?.({stage:'trivy',phase:'start',index:i+1,total:report.projects.length,name:project.name});
+    const t0=Date.now();
     let data;
     if(!error){
       try{data=bridge({op:'scan',root:path.resolve(projects[i].root),db:p.db,checks:p.checks,created:p.created});}
@@ -65,6 +68,8 @@ export function attachTrivy(report,projects,snapshot,{pointer=trivyPointer,bridg
       files:data?.files??0,targets:data?.targets??0,findings:data?.findings??[],errors:failure?[failure]:[]},relative);
     for(const f of safe.findings)if(f.kind==='vulnerability')f.kev=kev.has(f.id);
     project.trivy=safe;
+    notify?.({stage:'trivy',phase:'done',index:i+1,total:report.projects.length,name:project.name,
+      elapsedMs:Date.now()-t0,count:safe.findings.length,errors:safe.errors.length});
   }
   return report;
 }

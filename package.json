@@ -1,7 +1,7 @@
 {
   "name": "source-guard",
-  "version": "0.8.0",
-  "description": "团队离线代码规范检查和安全告警整理",
+  "version": "0.13.0",
+  "description": "Source Guard 离线安全检查与中文报告",
   "private": true,
   "type": "module",
   "engines": {
@@ -14,8 +14,14 @@
   "scripts": {
     "test": "node --test --test-concurrency=2 test/*.test.mjs",
     "test:offline": "node --test --test-concurrency=1 test/*.integration.mjs",
+    "test:defense": "node --test test/defense*.test.mjs test/defense*.integration.mjs",
+    "test:all": "node scripts/test-all.mjs",
     "watch": "node bin/guard.mjs watch",
     "coverage": "node bin/guard.mjs coverage",
+    "build:defense": "node scripts/build-defense.mjs",
+    "package:review": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/package-review.ps1",
+    "sync:active": "node scripts/sync-active-projects.mjs",
+    "active": "node bin/guard.mjs defense --active",
     "check": "node bin/guard.mjs doctor",
     "update": "node bin/guard.mjs update",
     "demo": "node bin/guard.mjs demo"
@@ -23,5 +29,8 @@
   "dependencies": {
     "typescript": "5.9.3",
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }

@@ -20,7 +20,7 @@ const skipFolders=new Map(Object.entries({
 }).flatMap(([reason,names])=>names.map(name=>[name,reason])));
 const maxFile=2*1024*1024, maxBatch=12*1024*1024;
 const badName=/[\p{Cc}\p{Cf}:\\]|(?:^|[._-])(?:credentials?|secrets?|private[-_]?key|passwords?|tokens?)(?:[._-]|$)/iu;
-const generated=/(?:\.d\.[cm]?ts|\.(?:spec|test|generated|min|bundle)\.[^.]+|\.g\.cs)$/i;
+const generated=/(?:\.d\.[cm]?ts|\.(?:spec|test|generated|min|bundle)\.[^.]+|\.g\.cs|(?:^|[._-])(?:api[-_]?docs?|swagger|redoc)(?:[._-][^.]*)?\.html)$/i;
 const extension=name=>path.extname(name).slice(1).toLowerCase();
 
 export function localPath(name) {
@@ -125,7 +125,8 @@ export function* sourceFiles(directory, stats, observe, inventory) {
         const buf=readLocal(full,featureManifests.has(n)?8*1024*1024:maxFile);
         if(buf.includes(0)){if(source)stats.errors.push('FILE_BINARY');inventory?.skip();continue;}
         const content=new TextDecoder('utf-8',{fatal:true}).decode(buf);
-        const file={relative:sub.split(path.sep).join('/'),content,ext,lang:extensions[ext]};
+        const lang=ext==='html'&&/<\?(?:php\b|=)/i.test(content)?'php':extensions[ext];
+        const file={relative:sub.split(path.sep).join('/'),content,ext,lang};
         if(inventory){
           try{inventory.observe(file);}catch{inventory.skip();}
         }
@@ -235,10 +236,20 @@ export function checkProject({name,root,type,features},snapshot,engine=inspectPo
 export function scanSource(projects,snapshot,engine=inspectPolicy,options={}) {
   validateProjectList(projects);
   const selection=selectRules(snapshot,options);
+  const onProgress=typeof options.onProgress==='function'?options.onProgress:null;
+  const results=[];
+  for(const [index,project] of projects.entries()){
+    onProgress?.({stage:'semgrep',phase:'start',index:index+1,total:projects.length,name:project.name});
+    const t0=Date.now();
+    const res=checkProject(project,snapshot,engine,selection);
+    onProgress?.({stage:'semgrep',phase:'done',index:index+1,total:projects.length,name:project.name,
+      elapsedMs:Date.now()-t0,count:res.findings.length,errors:res.errors.length});
+    results.push(res);
+  }
   return {date:date(),scope:'source',engine:'Semgrep CE '+CORE_VERSION+' / Source Guard '+pkg.version,
     ruleset:{version:snapshot.id.slice(0,16),updated:snapshot.checked,source:'https://semgrep.dev/registry',
       mode:selection.mode,count:selection.count,registryDate:snapshot.registryDate??null,community:communitySummary(snapshot)},
-    projects:projects.map(p=>checkProject(p,snapshot,engine,selection))};
+    projects:results};
 }
 export function exitStatus(report,gate='never') {
   if(!['never','warning','error'].includes(gate))throw Error('BAD_GATE');

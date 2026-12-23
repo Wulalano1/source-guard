@@ -1,0 +1,13 @@
+{
+  "suppressions": [
+    {
+      "key": "0000000000000000",
+      "project": "example-app",
+      "rule": "CVE-2026-0000",
+      "location": "package-lock.json",
+      "reason": "示例条目：复制本文件为 suppressions.local.json 后填写真实指纹或项目+规则编号",
+      "owner": "安全负责人",
+      "expires": "2027-12-31"
+    }
+  ]
+}
