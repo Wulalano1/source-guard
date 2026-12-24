@@ -15,6 +15,7 @@ Source Guard 离线安全检查工具
 若仅解压独立便携包（未安装 Semgrep CE / Trivy 引擎），请使用 review.cmd --active --config-only 进行专项配置核对；未加 --config-only 时报告会明确提示缺少离线检查模块，不会将未检查项判为通过。
 没有适用专项配置的仓库会标明“无适用项”。请勿把个人清单或报告打包分享。
 计划任务调用 review.cmd --active 即可执行同一检查，不自动打开页面。可以用 --config 指定其他项目清单。
+所有项目默认独立检查。需要全链路分析时，运行 review.cmd --active --full-chain 或 ./review.sh --active --config-only --full-chain。至少需要两个可读取的项目，开关仅在本次运行生效。
 
 按需手动审查
 单独审查其他材料时，在 Chrome 或 Edge 打开 Source-Guard.html，展开手动审查。

@@ -25,7 +25,8 @@ import { renderChecklists } from '../src/report.mjs';
 
 const help=[
  'Source Guard · 离线安全检查工具',
- '  defense [--active [--config-only] [--config 本地项目清单.json] [--out 目录] [--open]]  按指定的本地项目清单调用 scan，仅输出本次安全检查结果',
+ '  defense [--active [--config-only] [--full-chain] [--config 本地项目清单.json] [--out 目录] [--open]]  默认逐项目检查',
+ '  --full-chain  仅在主动检查中按需启用全链路分析，至少需要两个可读取的项目。',
  '  defense --root <本地目录> [--baseline 可信基准.json] [--input 访问日志.jsonl] [--out 目录] [--report-only]',
  '  defense --input <访问日志.jsonl> [--out 目录]  仅复核离线材料，不运行项目或更改基准',
  '  setup --python <python.exe> --engine <CE 目录>   固定本机引擎',

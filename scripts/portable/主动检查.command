@@ -20,7 +20,7 @@ if [ ! -f "${DIR}/active.local.json" ] && [ -f "${DIR}/active.example.json" ]; t
   exit 2
 fi
 
-echo "Source Guard (macOS) - 正在执行本地项目全链路配置与网关安全检查..."
+echo "Source Guard (macOS) - 正在检查清单中本地项目的配置..."
 if [ "${1:-}" = "--no-open" ]; then
   exec node "${DIR}/defense.cjs" --active --config-only
 else

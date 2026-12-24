@@ -9,7 +9,7 @@
 | 能力 | macOS 支持情况 | 说明 |
 | --- | --- | --- |
 | **浏览器离线手动审查 (`Source-Guard.html`)** | ✅ 完整支持 | 零安装，Chrome / Edge / Safari 直接打开即可 |
-| **全链路配置与网关防入侵检查 (`GW-01`~`GW-06`、`WM-01`~`WM-07`、`DC-01`~`DC-08`、`DF-01`、`SD-01`~`SD-02`)** | ✅ 完整支持 | 通过 `主动检查.command` 或 `review.sh` 运行，自动生成 `dispatch → frontend → caddy → backend` 全链路中文报告并用默认浏览器打开 |
+| **配置与网关检查 (`GW-01`~`GW-06`、`WM-01`~`WM-07`、`DC-01`~`DC-08`、`DF-01`、`SD-01`~`SD-02`)** | ✅ 完整支持 | 默认逐项目检查。需要全链路分析时，使用 `./review.sh --active --config-only --full-chain` |
 | **单项目深度配置核对 / 基准比对 / 脱敏访问日志分析** | ✅ 完整支持 | 通过 `./review.sh --root ...` / `--baseline ...` / `--input ...` |
 | **Semgrep CE + Trivy 双引擎 AppContainer 隔离扫描** | ⚠️ 当前仅 Windows x64 完整版 | Windows 版依赖 Windows AppContainer 无网络沙箱与固定版 `.exe`；macOS 如需完整双引擎扫描，可在 Windows 机器或内部统一扫描机运行（后续可扩展 macOS 沙箱适配） |
 
@@ -24,7 +24,7 @@
 
 ---
 
-## 三、方式 2：macOS 一键全链路主动检查（命令行 / Finder）
+## 三、方式 2：macOS 一键主动检查（命令行 / Finder）
 
 ### 1. 前置环境
 需要 **Node.js 22.14 或更高版本**。可在终端检查：
@@ -50,6 +50,8 @@ brew install node@22
 ```
 > 提示：也支持相对路径（相对于 `active.local.json` 所在目录），例如 `"../audit/docker-compose"`。
 
+所有类型的项目默认独立检查。双击 `主动检查.command` 或填写多个项目都不会自动开启全链路分析。启用 `--full-chain` 时，至少需要两个可读取的项目。
+
 ### 3. 赋予脚本执行权限并运行
 因为 zip 解压后 macOS 可能清除可执行位并附加隔离属性，首次运行前在终端执行一次：
 ```bash
@@ -70,8 +72,11 @@ xattr -d com.apple.quarantine 主动检查.command review.sh 2>/dev/null || true
 ## 四、macOS 常用命令行示例（`review.sh`）
 
 ```bash
-# 1. 按指定清单做全链路配置与网关防入侵检查（不弹浏览器）
+# 1. 按指定清单逐项目检查配置（不弹浏览器）
 ./review.sh --active --config-only --config ./active.local.json
+
+# 仅本次启用多项目全链路分析
+./review.sh --active --config-only --config ./active.local.json --full-chain
 
 # 2. 单项目深度核对（仅输出 HTML 和 JSON，不生成候选基准）
 ./review.sh --root /Users/你的用户名/work/audit/docker-compose --out ./reports --report-only

@@ -92,9 +92,10 @@ function matchSuppression(row, key, entries) {
 }
 
 /**
- * Find the most recent complete `sg-active-v3` defense.json inside `reportsDir`.
+ * Find the most recent complete report, optionally restricting the comparison
+ * to one project so omitted projects do not count as fixed.
  */
-export function findPreviousActiveReport(reportsDir) {
+export function findPreviousActiveReport(reportsDir, projectName) {
   if (!reportsDir || !fs.existsSync(reportsDir)) return null;
   let dirs;
   try {
@@ -120,6 +121,10 @@ export function findPreviousActiveReport(reportsDir) {
     try {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (data?.format === 'sg-active-v3' && data?.scan?.complete === true && Array.isArray(data.scan.rows)) {
+        if (projectName !== undefined) {
+          if (!data.scan.projects?.some(p => p.name === projectName)) continue;
+          data.scan.rows = data.scan.rows.filter(row => row.project === projectName);
+        }
         return data;
       }
     } catch {

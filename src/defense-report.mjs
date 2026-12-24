@@ -8,7 +8,7 @@ export const messages={
  OUT:'报告必须保存在被审查目录以外。',
  PROJECTS:'请编辑 active.local.json 或检查指定清单。projects 需配置 1 至 100 个本地目录，每项填写 root，可另填 name。名称和目录不能重复。',
  OPEN:'报告已保存，无法自动打开。请在上方报告目录打开 defense.html。',
- USAGE:'defense [--active [--config-only] [--config 本地清单.json] [--out 目录] [--open]]\ndefense --root 本地目录 [--baseline 基准.json] [--input 访问日志.jsonl] [--out 输出目录] [--report-only]'
+ USAGE:'defense [--active [--config-only] [--full-chain] [--config 本地清单.json] [--out 目录] [--open]]\n默认逐项目检查。主动检查时可用 --full-chain 对至少两个可读取的项目做全链路分析。\ndefense --root 本地目录 [--baseline 基准.json] [--input 访问日志.jsonl] [--out 输出目录] [--report-only]'
 };
 export function explain(err){
   return Object.hasOwn(messages,err?.message)?messages[err.message]:'读取或输出失败，请确认本地权限和文件大小。';
@@ -38,8 +38,8 @@ function policyTable(p){
   const rows=p.rules.map(x=>'<tr><td>'+esc(x.rule)+'</td><td>'+esc(x.title)+'</td>'+
     ['issue','manual','gap','met'].map(k=>'<td class="'+(x[k]?k:'note')+'">'+x[k]+'</td>').join('')+'</tr>');
   return heading+table(['编号','核对标准','配置问题','人工复核','证据不足','符合本项'],rows,[13,39,12,12,12,12])+
-    '<p class="note">只统计适用且识别到的配置项。相同模板在不同文件中会分别计数。未展开环境变量、跨文件合并或执行 PHP。未出现的项目没有核实。'+
-    (p.profiles?'主分发与轻量分发分别核对，组件登记不能证明运行时生效。':'')+'</p>';
+    '<p class="note">只统计适用且识别到的配置项。相同模板在不同文件中会分别计数。未展开环境变量或跨文件合并配置。'+
+    (p.profiles?'未执行 PHP。主分发与轻量分发分别核对，组件登记不能证明运行时生效。':'')+'</p>';
 }
 function findingRows(items){
   const groups=new Map();

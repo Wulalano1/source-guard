@@ -134,13 +134,14 @@ function showReport(file){
   throw Error('OPEN');
 }
 
-async function activeReview(home,{config,out:target,open,'config-only':configOnly,'fail-on':failOn,suppressions},runScan){
+async function activeReview(home,{config,out:target,open,'config-only':configOnly,'full-chain':fullChain,'fail-on':failOn,suppressions},runScan){
   const gate=failOn??'any';
   if(!['any','never','warning','error'].includes(gate))throw Error('USAGE');
   const [out]=paths([target??path.join(home,'reports')]);
   const suppressionsFile=suppressions?paths([suppressions])[0]:path.join(home,'suppressions.local.json');
   const selected=activeProjects(home,config,out);
-  const previousReport=configOnly?null:findPreviousActiveReport(out);
+  const singleProject=selected.length===1;
+  const previousReport=configOnly?null:findPreviousActiveReport(out,singleProject?selected[0].name:undefined);
   const date=new Date().toLocaleDateString('sv-SE');
   const tStart=Date.now();
   const projects=[],available=[];
@@ -200,7 +201,10 @@ async function activeReview(home,{config,out:target,open,'config-only':configOnl
     if(review.scan.message)console.error(review.scan.message);
   }
   review.complete=code!==2;
-  review.chain=buildChainView(review);
+  if(fullChain){
+    if(available.length>1)review.chain=buildChainView(review);
+    else console.warn('可读取的项目不足两个，已跳过 --full-chain，仅报告各项目的检查结果。');
+  }
   const extra=review.scan?.reviewHtml?{'review.html':review.scan.reviewHtml}:null;
   const file=saveReview(out,review,activePage(review),null,extra);
   if(open)showReport(file);
@@ -213,7 +217,7 @@ export async function defenseCLI(args,home,runScan){
     let options;
     try{
       const parsed=parseArgs({args,tokens:true,options:{...Object.fromEntries(['root','baseline','input','out','config','fail-on','suppressions'].map(k=>[k,{type:'string'}])),
-        active:{type:'boolean'},'config-only':{type:'boolean'},open:{type:'boolean'},'report-only':{type:'boolean'}}});
+        active:{type:'boolean'},'config-only':{type:'boolean'},'full-chain':{type:'boolean'},open:{type:'boolean'},'report-only':{type:'boolean'}}});
       if(parsed.tokens.length!==Object.keys(parsed.values).length)throw Error();
       options=parsed.values;
     }catch{throw Error('USAGE');}
@@ -222,7 +226,7 @@ export async function defenseCLI(args,home,runScan){
       if(options.root||options.input||options.baseline||options['report-only'])throw Error('USAGE');
       return await activeReview(home,options,runScan);
     }
-    if(options.open||options.config||options['config-only']||options['fail-on']||options.suppressions||(!options.root&&!options.input)||(options.baseline&&!options.root))throw Error('USAGE');
+    if(options.open||options.config||options['config-only']||options['full-chain']||options['fail-on']||options.suppressions||(!options.root&&!options.input)||(options.baseline&&!options.root))throw Error('USAGE');
     const {'report-only':reportOnly,...pathsOnly}=options;
     const params={...pathsOnly,out:options.out??path.join(home,'reports')};
     const resolved=paths(Object.values(params));

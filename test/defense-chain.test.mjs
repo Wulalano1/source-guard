@@ -33,6 +33,7 @@ http://demo.example.com {
   assert.ok(rules.has('GW-04'));
   assert.ok(rules.has('GW-06'));
   assert.equal(review.policy.gateways, 1);
+  assert.doesNotMatch(JSON.stringify(review.findings),/Dispatch|PHP-FPM|CHAIN-/);
 });
 
 test('composePolicy detects public 0.0.0.0 port exposure (GW-05) while allowing private IP binds and 80/443', async () => {

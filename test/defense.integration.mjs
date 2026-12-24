@@ -7,7 +7,7 @@ import os from 'node:os';
 import {ROOT} from '../src/engine.mjs';
 
 test('defense CLI only reads the selected snapshot and exports sanitized review data',t=>{
-  const base=fs.mkdtempSync(path.join(os.tmpdir(),'sg-def-'));
+  const base=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'sg-def-'));
   t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
   const root=path.join(base,'infra'),out=path.join(base,'out'),guard=path.join(base,'offline.cjs');
   fs.mkdirSync(root);

@@ -5,9 +5,71 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {ROOT} from '../src/engine.mjs';
+import {defenseCLI} from '../src/defense-cli.mjs';
+
+test('chain analysis requires explicit opt-in and multiple projects, independent of project type',async t=>{
+  const home=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'sg-scope-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  for(const name of ['mobile-app-rn','backend']){
+    fs.mkdirSync(path.join(home,name));
+    fs.writeFileSync(path.join(home,name,'docker-compose.e2e.yml'),
+      'services:\n  stub:\n    ports: ["18080:8080"]\n');
+  }
+  const out=path.join(home,'reports');
+  const scan=projects=>({
+    complete:true,
+    projects:projects.map(({name})=>({name,complete:true,checked:1,files:1})),
+    rows:projects.map(({name})=>({project:name,source:'Trivy',rank:'critical',rule:'CVE-TEST',
+      label:'危急',kind:'依赖漏洞',title:'sample',location:'yarn.lock',fix:'upgrade',verify:'retest'}))
+  });
+  async function run(projects,...options){
+    fs.writeFileSync(path.join(home,'active.local.json'),JSON.stringify({projects}));
+    const before=new Set(fs.existsSync(out)?fs.readdirSync(out):[]);
+    assert.equal(await defenseCLI(['--active',...options],home,scan),1);
+    const dir=path.join(out,fs.readdirSync(out).find(n=>!before.has(n)));
+    const html=fs.readFileSync(path.join(dir,'defense.html'),'utf8');
+    const json=fs.readFileSync(path.join(dir,'defense.json'),'utf8');
+    return {report:JSON.parse(json),html,json};
+  }
+  function localOnly({report,html,json}){
+    assert.ok(!Object.hasOwn(report,'chain'));
+    assert.doesNotMatch(html+json,/全链路|跨层|CHAIN-|Caddy|Dispatch|网关|PHP/i);
+    assert.match(html,/18080/);
+    assert.equal(report.projects[0].counts.manual,1);
+    assert.equal(report.projects[0].findings[0].rule,'GW-05');
+  }
+  const pda={root:'mobile-app-rn',name:'handheld',type:'pda'};
+  const projects=[pda,{root:'backend'}];
+  const ordinary=await run(projects);
+  localOnly(ordinary);
+  assert.equal(ordinary.report.scan.rows.length,2);
+
+  const mixed=await run(projects,'--full-chain');
+  assert.match(mixed.html,/全链路防入侵视图/);
+  assert.match(mixed.html,/跨层防入侵断链风险/);
+  assert.deepEqual(mixed.report.chain.links.map(x=>x.id),['CHAIN-02','CHAIN-04']);
+  const config=await run(projects,'--config-only','--full-chain');
+  assert.deepEqual(config.report.chain.links.map(x=>x.id),['CHAIN-02']);
+
+  const single=await run([pda]);
+  localOnly(single);
+  assert.match(single.html,/CVE-TEST/);
+  assert.equal(single.report.scan.diff.hasBaseline,true);
+  assert.equal(single.report.scan.diff.existingCount,1);
+  assert.equal(single.report.scan.diff.fixedCount,0);
+  for(const type of ['pc','backend','generic','fullstack',undefined]){
+    const project={root:'backend',name:type??'app',type};
+    const result=await run([project]);
+    localOnly(result);
+    assert.equal(result.report.scan.diff.hasBaseline,type==='backend');
+    assert.equal(result.report.scan.diff.fixedCount,0);
+  }
+  localOnly(await run([{root:'mobile-app-rn'}],'--config-only'));
+  localOnly(await run([{root:'mobile-app-rn',type:'backend'}],'--full-chain'));
+});
 
 test('active mode reads active.local.json, invokes live scan, handles failures and writes Chinese report',t=>{
-  const base=fs.mkdtempSync(path.join(os.tmpdir(),'sg-active-'));
+  const base=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'sg-active-'));
   t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
   const home=path.join(base,'工具'),audit=path.join(base,'audit');
   const a=path.join(audit,'docker-compose'),b=path.join(audit,'dispatch-on-webman'),c=path.join(audit,'plain-app');
@@ -123,8 +185,9 @@ test('active mode reads active.local.json, invokes live scan, handles failures a
 
   // Missing directory -> exit 2, available ones still scanned
   setProjects([{root:a},{root:path.join(audit,'missing')}]);
-  const partial=run(2,true,{SG_MOCK_SCAN:'ok'},'--active');
+  const partial=run(2,true,{SG_MOCK_SCAN:'ok'},'--active','--full-chain');
   assert.equal(partial.complete,false);
+  assert.ok(!Object.hasOwn(partial,'chain'));
   assert.equal(partial.projects[0].complete,true);
   assert.ok(partial.projects[1].message);
 
@@ -132,6 +195,8 @@ test('active mode reads active.local.json, invokes live scan, handles failures a
   setProjects([{root:a}]);
   run(2,false,{},'--active','--out',path.join(audit,'wrong'));
   run(2,false,{},'--active','--root',a);
+  run(2,false,{},'--root',a,'--full-chain');
+  run(2,false,{},'--active','--full-chain','--full-chain');
   setProjects([{root:'//example.invalid/share'}]);
   run(2,false,{},'--active');
   setProjects([{root:a},{root:a}]);

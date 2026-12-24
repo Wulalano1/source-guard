@@ -23,7 +23,7 @@ const rules={
   'GW-02':'生产网关入口启用 HTTPS，不暴露明文 HTTP 业务端口',
   'GW-03':'静态文件服务关闭目录列举并拦截隐藏文件',
   'GW-04':'网关声明核心安全响应头',
-  'GW-05':'非网关端口不向 0.0.0.0 暴露以防绕过网关直连',
+  'GW-05':'Compose 端口映射仅绑定必要的宿主机地址',
   'GW-06':'网关请求体上限按接口隔离，避免宽泛大包 DoS',
 };
 export function policyAudit(add){
@@ -149,8 +149,8 @@ export function composePolicy({data,line},file,{record,coverage}){
         report('issue','数据库或内部基础端口（'+exposed.filter(p=>criticalPorts.has(p)).join(', ')+'）未限定内网/回环地址，直接向 0.0.0.0 暴露',
           '立即改为 127.0.0.1 或内网私网 IP 绑定（或移除 ports 仅走 Docker 内部网络），并核对宿主机防火墙/云安全组（注意 Docker 默认绕过 UFW）。');
       }else if(exposed.length){
-        report('manual','非 80/443 端口（'+exposed.join(', ')+'）向 0.0.0.0 暴露，若未在安全组拦截可能绕过 Caddy/Dispatch 防护直连服务',
-          '确认是否仅需内网访问；如无需公网直连，请绑定 127.0.0.1/私网 IP 或移除宿主机端口映射，统一经由 Caddy 与 Dispatch 入口转发。');
+        report('manual','Compose 映射的宿主机端口（'+exposed.join(', ')+'）未限定监听地址',
+          '确认哪些设备需要访问该服务。若仅供本机使用，请绑定 127.0.0.1。若仅供容器间访问，可移除宿主机端口映射。');
       }else{
         report('met');
       }
@@ -244,18 +244,18 @@ export function gatewayPolicy(text,file,{coverage,record}){
   if(!looksReal)return;
   coverage.gateways++;
 
-  // GW-01: Unvalidated client IP header forwarding (IP spoofing bypass of Dispatch IpBan / Throttle)
+  // GW-01: Unvalidated client IP header forwarding.
   let spoofFound=false;
   for(const {n,text:line} of activeLines){
     if(isCaddy&&(/\{http\.request\.header\.(?:X-Real-IP|X-Forwarded-For)\}/i.test(line)||
       /^header_up\s+(?:X-Real-IP|X-Forwarded-For)\s+.*\{http\.request\.header\./i.test(line))){
       spoofFound=true;
-      record('GW-01','issue',file+' L'+n,'网关直接读取并透传客户端原始 X-Real-IP / X-Forwarded-For 请求头，攻击者可伪造 IP 绕过 Dispatch 的 IpBan 与限流',
+      record('GW-01','issue',file+' L'+n,'Caddy 直接转发客户端提供的 X-Real-IP 或 X-Forwarded-For，无法据此确认客户端 IP',
         '改为使用 Caddy 结合 trusted_proxies 校验后的 {client_ip}（例如 header_up X-Real-IP {client_ip}），避免信任未清洗的客户端请求头。');
     }
     if(isNginx&&/^proxy_set_header\s+(?:X-Real-IP|X-Forwarded-For)\s+.*\$http_x_(?:real_ip|forwarded_for)\b/i.test(line)){
       spoofFound=true;
-      record('GW-01','issue',file+' L'+n,'Nginx 直接透传未校验的客户端 $http_x_real_ip / $http_x_forwarded_for，可伪造 IP 绕过上游限流与封禁',
+      record('GW-01','issue',file+' L'+n,'Nginx 直接转发客户端提供的 $http_x_real_ip 或 $http_x_forwarded_for，无法据此确认客户端 IP',
         '使用 set_real_ip_from + real_ip_header 严格限定上游反代白名单，并透传 $remote_addr / $proxy_add_x_forwarded_for。');
     }
   }
@@ -266,8 +266,8 @@ export function gatewayPolicy(text,file,{coverage,record}){
   for(const {n,text:line} of activeLines){
     if(isCaddy&&(/^http:\/\/\S+\s*\{/.test(line)||/^:(?!80\b|443\b)\d+\s*\{/.test(line))){
       plainFound=true;
-      record('GW-02','manual',file+' L'+n,'网关声明了明文 HTTP 站点或非 80/443 裸端口入口，存在明文传输或绕过主入口直连风险',
-        '确认是否仅限内网/过渡用途；生产公网业务应强制 HTTPS 并收敛非标准端口（如 :8888 避免绕过 Dispatch 直连 PHP-FPM）。');
+      record('GW-02','manual',file+' L'+n,'Caddy 声明了明文 HTTP 站点或非 80/443 端口入口',
+        '核对该入口的用途和监听范围。确认对外服务启用了 HTTPS，并关闭不需要的端口。');
     }
   }
   if(!plainFound)record('GW-02','met');

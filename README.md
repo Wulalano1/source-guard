@@ -26,6 +26,8 @@ node scripts/sync-active-projects.mjs "D:\work\audit"
 
 **双引擎实时扫描、基线对比与误报豁免**
 - 主动检查默认以仅安全规则模式实时调用 Semgrep CE 与 Trivy，不汇总历史 `report.json`。
+- **默认逐项目检查**。所有类型的项目都只报告仓库自身的检查结果。单项目历史对比只统计同名项目。一次检查多个项目也不会自动启用跨层分析。
+- **按需启用全链路分析**。将相关项目列入清单，运行 `npm run active -- --full-chain` 或 `node bin/guard.mjs defense --active --full-chain`。也可以同时使用 `--config-only`。仅本次运行生效。可读取的项目不足两个时，工具跳过跨层分析，保留各项目的检查结果。
 - `defense.html` 顶部提供 Trivy 危急/高危/中低危、CISA KEV 已利用漏洞与源码错误/警告统计卡片，并附带 `review.html` 交互筛选页直达链接。
 - **自动基线对比**：每次主动检查会自动对比 `reports` 中最近一次完整的 `defense.json`，在报告顶部和每条命中上标出 **本次新增 / 存量 / 已修复 / 已豁免**，便于聚焦本次代码变更引入的新风险。
 - **误报与已受理风险豁免**：可复制根目录的 `suppressions.example.json` 为 `suppressions.local.json`（已被 `.gitignore` 忽略），按报告中显示的 16 位 `指纹`（或 `project + rule`）登记豁免原因、责任人与有效期 `expires`（`YYYY-MM-DD`）。已豁免项会在报告底部单列审计，到期后自动恢复告警。
