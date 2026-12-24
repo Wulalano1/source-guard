@@ -1,20 +1,32 @@
 # Source Guard
 
-Source Guard 是离线安全检查工具，在开发机上核对本地项目，输出中文报告。各类服务共用同一套工具和报告格式。当前只提供 Windows x64 版。
+Source Guard 在本地检查代码仓库并生成中文报告。完整双引擎运行在 Windows x64 上。macOS 和便携评审包支持离线配置核对、基准比对及脱敏日志审查。
 
-0.13.0 的[主动安全检查](#主动安全检查)按本机 `active.local.json` 清单实时调用 Semgrep CE 和 Trivy 双引擎，并在同一份中文报告里展示本次源码安全检查、依赖/配置/凭据检查与专项配置核对结果，不再汇总历史报告。
+## 选择检测方式
+
+先看[部署、人工操作与 AI 提示词](docs/使用说明.md)。让代码助手执行时，请在 Source Guard 仓库打开会话并指定它读取 [AGENTS.md](AGENTS.md)。
+
+| 需要做什么 | 项目清单与命令 | 验收要点 |
+| --- | --- | --- |
+| 单独检测 PDA、PC、后端或其他仓库 | 只列该项目，运行 `node bin/guard.mjs defense --active --config active.single.local.json --out reports/single` | 只显示该项目，`defense.json` 无 `chain` |
+| 全量检测一批项目 | 列出本批全部项目，运行 `node bin/guard.mjs defense --active --config active.all.local.json --out reports/all` | 每个项目单独出结果，无 `chain` |
+| 为同一业务链路增加跨层分析 | 只列相关项目，运行 `node bin/guard.mjs defense --active --config active.all.local.json --full-chain --out reports/chain` | 至少两个项目可读取，核对 `chain.stages` 和 `chain.links` |
+
+上表的两份 JSON 需按手册示例在工具根目录创建。**全量指检查指定范围内所有符合条件的文件，包括未改动的文件。只有明确需要全链路分析时才加 `--full-chain`。** 这条规则适用于所有项目类型。
+
+0.13.0 的[主动安全检查](#主动安全检查)根据所选清单调用 Semgrep CE 和 Trivy，在同一份中文报告里展示本次源码、依赖、配置、疑似凭据与专项配置核对结果。
 
 可根据本地源码和依赖文件生成[业务风险核对清单](#业务风险核对清单)。每个项目单独识别功能，列出适用性、判断依据、责任方和人工核对进度。业务测试由开发人员按需在项目中编写，工具不会执行项目代码。
 
-`scan` 与主动检查共用同一套 Semgrep CE + Trivy 双引擎离线扫描能力。`scan` 适合命令行单次扫描并导出 Markdown、SARIF 2.1.0 和 Word 审查表；主动检查则适合通过 `主动检查.cmd` 一键对 `active.local.json` 中的全部项目执行仅安全规则双引擎扫描 + 专项配置核对，并同步输出汇总页 `defense.html` 与交互筛选版 `review.html`。只支持代码仓库，Dockerfile 属于仓库内的文本配置。未启用镜像和服务器扫描。
+需要 Markdown、SARIF 2.1.0 或 Word 审查表时使用 `scan`。它与主动检查共用双引擎，默认还包含 JS/TS 质量规则。两种方式都只检查代码仓库。Dockerfile 属于仓库内的文本配置，镜像和服务器不在范围内。
 
 从 0.3.x 升级时先运行一次 `node bin/guard.mjs update --trivy-only`，再用 `doctor` 离线自检。首次需要下载官方 Windows 版 Trivy、漏洞库和配置规则包。请给本机临时目录预留至少 4 GiB 空间。参见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。
 
 ## 主动安全检查
 
-**Windows 主动检查**　直接双击根目录的 `主动检查.cmd`（或命令行运行 `npm run active`）。工具会按 `active.local.json` 中的本地项目清单，实时执行专项配置核对并调用 Semgrep CE + Trivy 双引擎离线扫描，期间实时输出各项目扫描进度与耗时；完成后在 `reports/<日期>-xxxxxx/` 生成并自动打开本次中文汇总页 `defense.html`，同时保存 `defense.json` 与支持按项目筛选、关键词搜索及折叠详情的交互版 `review.html`。不会执行项目脚本、联网或改动仓库。
+**Windows 主动检查**　双击完整版根目录的 `主动检查.cmd` 会执行专项配置核对和双引擎扫描，并自动打开 `reports/<日期>-xxxxxx/defense.html`。运行 `npm run active` 执行相同检查，默认不打开浏览器。完整报告还包含 `defense.json` 和可筛选的 `review.html`。检测阶段不联网、不执行项目脚本、不改动被查仓库。
 
-**项目清单配置**　主动检查只读取根目录的 `active.local.json`（首次运行若不存在会自动从 `active.example.json` 复制）。你可以手工维护，也可以一键自动发现 `../audit`（或指定目录）下的全部直属 Git 仓库并刷新清单：
+**项目清单配置**　默认读取工具根目录的 `active.local.json`，可用 `--config` 另选清单。双击脚本会在默认清单缺失时复制空模板，填入实际项目后再运行。以下同步命令会用 `../audit` 或指定目录下的直属 Git 仓库**覆盖默认清单**。请先备份已有配置，单项目检测直接用独立清单。
 
 ```powershell
 npm run sync:active
@@ -29,9 +41,9 @@ node scripts/sync-active-projects.mjs "D:\work\audit"
 - **默认逐项目检查**。所有类型的项目都只报告仓库自身的检查结果。单项目历史对比只统计同名项目。一次检查多个项目也不会自动启用跨层分析。
 - **按需启用全链路分析**。将相关项目列入清单，运行 `npm run active -- --full-chain` 或 `node bin/guard.mjs defense --active --full-chain`。也可以同时使用 `--config-only`。仅本次运行生效。可读取的项目不足两个时，工具跳过跨层分析，保留各项目的检查结果。
 - `defense.html` 顶部提供 Trivy 危急/高危/中低危、CISA KEV 已利用漏洞与源码错误/警告统计卡片，并附带 `review.html` 交互筛选页直达链接。
-- **自动基线对比**：每次主动检查会自动对比 `reports` 中最近一次完整的 `defense.json`，在报告顶部和每条命中上标出 **本次新增 / 存量 / 已修复 / 已豁免**，便于聚焦本次代码变更引入的新风险。
+- **自动基线对比**　主动检查在本次输出父目录（默认 `reports`）中查找最近可用的双引擎报告。先确认有可比基线，再查看本次新增、存量、已修复和已豁免的统计。
 - **误报与已受理风险豁免**：可复制根目录的 `suppressions.example.json` 为 `suppressions.local.json`（已被 `.gitignore` 忽略），按报告中显示的 16 位 `指纹`（或 `project + rule`）登记豁免原因、责任人与有效期 `expires`（`YYYY-MM-DD`）。已豁免项会在报告底部单列审计，到期后自动恢复告警。
-- **门禁参数**：定时巡检或 CI 可传入 `--fail-on never|warning|error` 控制退出码（默认有任意命中即返回 1）。
+- **门禁参数**　主动检查的 `--fail-on any|never|warning|error` 只控制未豁免的双引擎命中，默认 `any`。专项配置问题或人工复核项仍可返回 1。退出码 2 表示检查未完成。
 - 源码栏保留安全规则级别，Trivy 按依赖漏洞、配置、疑似凭据分别统计，两套分级体系分开计数、不直接相加。漏洞库日期距本次检查达到两个自然日即提示需要更新（可双击 `更新离线规则库.cmd` 或运行 `npm run update`）。
 - 引擎缺失、返回不完整或部分目录不可读时返回退出码 2，报告中明确标示未完成，不会将未扫到的项目判为通过。只做专项配置核对可用 `--active --config-only`。
 
