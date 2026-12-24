@@ -1,0 +1,153 @@
+name: Source Guard
+description: 在 Windows 上检查当前仓库，输出中文摘要和 Markdown 报告
+inputs:
+  project-type:
+    description: 业务核对清单类型，可选 pda、pc、backend、fullstack、generic
+    required: false
+    default: generic
+  fail-on:
+    description: never 只报告，error 或 warning 按全仓阈值判定，检查不完整始终失败
+    required: false
+    default: never
+
+runs:
+  using: composite
+  steps:
+    - name: 核对执行环境与输入
+      shell: pwsh
+      env:
+        SG_TYPE: ${{ inputs.project-type }}
+        SG_GATE: ${{ inputs.fail-on }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') {
+          throw 'Source Guard 需要 Windows x64 Runner。'
+        }
+        if ($env:SG_TYPE -cnotin 'pda','pc','backend','fullstack','generic' -or
+            $env:SG_GATE -cnotin 'never','error','warning') {
+          throw '项目类型或阈值无效。'
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $env:GITHUB_WORKSPACE '.git') -PathType Container)) {
+          throw '请先在工作区根目录 checkout 当前仓库。'
+        }
+        $root = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\') + '\'
+        foreach ($dir in @($env:GITHUB_ACTION_PATH, $env:RUNNER_TEMP)) {
+          $full = [IO.Path]::GetFullPath($dir).TrimEnd('\') + '\'
+          if ($full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+            throw '工具和临时目录必须在业务仓库外，请使用独立的远程 Action。'
+          }
+        }
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '22.x'
+        package-manager-cache: false
+
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+        architecture: x64
+
+    - name: 安装 Source Guard 和固定版本的 Semgrep
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Set-Location -LiteralPath $env:GITHUB_ACTION_PATH
+        npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw '工具依赖安装失败。' }
+        python.exe -I -B scripts/install_engine.py --download
+        if ($LASTEXITCODE -ne 0) { throw 'Semgrep 安装或摘要校验失败。' }
+
+    - name: 更新 Trivy 数据库和源码规则
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Set-Location -LiteralPath $env:GITHUB_ACTION_PATH
+        node.exe bin/guard.mjs update | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw '规则或 Trivy 数据更新失败。' }
+
+    - name: 离线自检双引擎和隔离环境
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Set-Location -LiteralPath $env:GITHUB_ACTION_PATH
+        $doctor = node.exe bin/guard.mjs doctor
+        if ($LASTEXITCODE -ne 0) { throw '双引擎自检失败，请核对 AppContainer 支持。' }
+        $status = ($doctor -join [Environment]::NewLine) | ConvertFrom-Json
+        if ($status.trivy.ready -ne $true -or $null -eq $status.trivy.database.stale) {
+          throw '缺少 Trivy 就绪状态或漏洞库信息。'
+        }
+
+    - name: 离线扫描唯一检出目录并生成摘要
+      id: scan
+      shell: pwsh
+      env:
+        SG_TYPE: ${{ inputs.project-type }}
+        SG_GATE: ${{ inputs.fail-on }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $false
+        Set-Location -LiteralPath $env:GITHUB_ACTION_PATH
+        $out = Join-Path $env:RUNNER_TEMP ('source-guard-' + [guid]::NewGuid().ToString('N'))
+        node.exe bin/guard.mjs scan --root "$env:GITHUB_WORKSPACE" --type "$env:SG_TYPE" --security-only --fail-on "$env:SG_GATE" --out "$out"
+        $rc = $LASTEXITCODE
+        if ($rc -notin 0,1,2) { throw '扫描进程异常终止。' }
+        if (!(Test-Path -LiteralPath $out -PathType Container)) { throw '扫描未生成报告目录。' }
+        $files = @(Get-ChildItem -LiteralPath $out -Filter report.json -File -Recurse)
+        if ($files.Count -ne 1) { throw '扫描未生成唯一的结果文件。' }
+        $data = Get-Content -LiteralPath $files[0].FullName -Raw -Encoding utf8 | ConvertFrom-Json -Depth 100
+        $p = $data.projects[0]
+        if ($data.projects.Count -ne 1 -or $data.ruleset.mode -ne 'security-only' -or
+            !$env:GITHUB_SHA -or $p.revision.commit -ne $env:GITHUB_SHA) {
+          throw '检查范围或提交与工作流不符，请使用默认 checkout。'
+        }
+        $md = Join-Path $files[0].DirectoryName 'report.md'
+        if (!(Test-Path -LiteralPath $md -PathType Leaf)) { throw '缺少 Markdown 报告。' }
+        if ($p.trivy.state -ne 'complete' -or $null -eq $p.trivy.database.stale -or
+            $p.skipped -gt 0 -or $p.errors.Count -gt 0 -or $p.trivy.errors.Count -gt 0) { $rc = 2 }
+        if ($p.trivy.database.stale) {
+          Write-Output '::warning::Trivy 漏洞库已过期，本次结果仅供参考。'
+        }
+        $result = @('扫描完成','达到告警阈值','检查不完整')[$rc]
+        @(
+          '## Source Guard'
+          ''
+          "**$result** · 阈值 $env:SG_GATE · 本次检查包含存量发现"
+          ''
+          "| 指标 | 结果 |"
+          "| --- | --- |"
+          "| 提交 | $($env:GITHUB_SHA.Substring(0,12)) |"
+          "| 规则快照 | $($data.ruleset.version) |"
+          "| 已检查源码 / 候选源码 | $($p.checked) / $($p.files) |"
+          "| 源码安全发现 | $($p.findings.Count) |"
+          "| Trivy 输入文件 | $($p.trivy.files) |"
+          "| Trivy 危急 / 高危 | $($p.trivy.totals.CRITICAL) / $($p.trivy.totals.HIGH) |"
+          "| 漏洞库更新日期 | $($p.trivy.database.updated) |"
+          ''
+          '范围按 Source Guard 默认过滤规则确定。详见本次运行的 Markdown 附件。'
+        ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+        if ($p.trivy.database.stale) {
+          '**注意**　当前漏洞库已过期。' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+        }
+        "report=$md" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+        "code=$rc" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+        exit 0
+
+    - name: 只保留本次扫描的 Markdown 报告
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: source-guard-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.scan.outputs.report }}
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: 按扫描结果设置作业状态
+      shell: pwsh
+      env:
+        SG_EXIT: ${{ steps.scan.outputs.code }}
+      run: |
+        switch ($env:SG_EXIT) {
+          '0' { exit 0 }
+          '1' { Write-Output '::error::已达到配置的安全告警阈值。'; exit 1 }
+          default { Write-Output '::error::检查不完整，不能判定为通过。'; exit 2 }
+        }

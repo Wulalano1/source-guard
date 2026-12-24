@@ -10,6 +10,33 @@ Source Guard 是离线安全检查工具，在开发机上核对本地项目，�
 
 从 0.3.x 升级时先运行一次 `node bin/guard.mjs update --trivy-only`，再用 `doctor` 离线自检。首次需要下载官方 Windows 版 Trivy、漏洞库和配置规则包。请给本机临时目录预留至少 4 GiB 空间。参见 [PHP 与多语言规则库调研](docs/安全规则库调研.md) 和 [OWASP 人工核对清单](docs/OWASP-核对清单.md)。
 
+## GitHub Actions 单仓检查
+
+在独立的 `windows-2025` 作业中，先用 `actions/checkout` 默认检出调用仓库，关闭凭据持久化，再引用本仓库的 [Composite Action](action.yml)。调用时将下方的 `ACTION_COMMIT_SHA` 换成包含该文件的完整提交 SHA。使用私有 Action 时，调用仓库需要在工具仓库允许的 [私有共享范围](https://docs.github.com/en/actions/how-tos/reuse-automations/share-across-private-repositories) 内。
+
+```yaml
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Wulalano1/source-guard@ACTION_COMMIT_SHA
+        with:
+          project-type: pda
+          fail-on: never
+```
+
+安装和规则更新需要联网。自检通过后只对 `GITHUB_WORKSPACE` 执行一次离线 `scan --security-only`，不运行项目脚本，不读取多项目清单。请在干净的独立作业中运行，避免将其他仓库、构建产物或工具放进检出目录。扫描结果的提交号须与本次工作流一致。
+
+- `project-type` 控制业务核对清单，可选 `pda`、`pc`、`backend`、`fullstack`、`generic`。默认使用 `generic`。
+- `fail-on` 默认为 `never`，风险只报告。改成 `error` 或 `warning` 后会按全仓阈值判定，含存量风险。安装、自检、扫描不完整或上传失败都会使作业失败。漏洞库过期单独告警。
+- 查看作业摘要和保留 7 天的 `report.md` 附件。报告包含相对路径和依赖信息，仅供有权限的成员使用。
+- 当前沿用 CLI 过滤范围，跳过隐藏文件及目录、测试目录、生成文件和 Git 历史。单仓检查不使用主动检查的基线或豁免。
+
 ## 主动安全检查
 
 **Windows 主动检查**　直接双击根目录的 `主动检查.cmd`（或命令行运行 `npm run active`）。工具会按 `active.local.json` 中的本地项目清单，实时执行专项配置核对并调用 Semgrep CE + Trivy 双引擎离线扫描，期间实时输出各项目扫描进度与耗时；完成后在 `reports/<日期>-xxxxxx/` 生成并自动打开本次中文汇总页 `defense.html`，同时保存 `defense.json` 与支持按项目筛选、关键词搜索及折叠详情的交互版 `review.html`。不会执行项目脚本、联网或改动仓库。
